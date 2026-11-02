@@ -2,6 +2,13 @@
 
 本文件记录值得用户注意的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [SemVer](https://semver.org/)。
 
+## [0.12.2] — 2026-11-03
+
+### Added
+
+- **源码更新提示**：面板头部现在会对比「生成时记录的分支 HEAD」与「当前分支 HEAD」，源码在生成之后又前进时显示可点击的「源码已更新」徽标，一键执行增量更新（与 `/codemap update` 同语义）。数据来自 `repoStatus.headChanged`（panel payload 新增字段，旧客户端忽略）。
+- **UI e2e 纳入常规验证**：`DSH_WEB_URL=… node test/ui-e2e.mjs`，覆盖面板渲染、引用抽屉、图谱平移、导入弹窗等真机回归。
+
 ## [0.12.1] — 2026-11-01
 
 ### Fixed

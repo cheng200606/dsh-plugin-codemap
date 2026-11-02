@@ -685,6 +685,20 @@
             ),
           ),
         ),
+        // Wiki freshness: the branch moved on since the last generation, so
+        // the pages may be out of date — one click runs the incremental update.
+        panel && panel.repoStatus && panel.repoStatus.headChanged
+          ? h(
+              'button',
+              {
+                className: 'codemap-badge-stale',
+                title: t('repoChangedHint'),
+                role: 'status',
+                onClick: () => void generate('update'),
+              },
+              t('repoChanged'),
+            )
+          : null,
         h(
           'nav',
           { className: 'codemap-tabs', 'aria-label': t('panel') },

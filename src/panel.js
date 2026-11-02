@@ -73,6 +73,7 @@ export async function buildPanelPayload(service, root, options = {}) {
       pages: [],
       sections: [],
       cards: [],
+      repoStatus: null,
       roots: rootChoices(service, repository),
       availableLanguages: [],
       run: await service.readRunJournal(repository, language),
@@ -120,6 +121,10 @@ export async function buildPanelPayload(service, root, options = {}) {
     .map(([id, pageIds]) => ({ id, label: id || '根目录', pages: pageIds }))
 
   const client = await service.clientStatus()
+  // Freshness: compare the branch HEAD the wiki was generated from with the
+  // current one — the header turns this into a "source moved on" hint.
+  const gitInfo = await service.readGitInfo(repository)
+  const generatedHead = meta.repo?.head ?? null
   return {
     root: repository,
     outputDir: service.config.outputDir,
@@ -129,6 +134,12 @@ export async function buildPanelPayload(service, root, options = {}) {
     generatedAt: meta.generatedAt ?? null,
     generator: meta.generator ?? null,
     repo: meta.repo ?? null,
+    repoStatus: {
+      branch: gitInfo.branch,
+      head: gitInfo.head,
+      generatedHead,
+      headChanged: Boolean(generatedHead && gitInfo.head && gitInfo.head !== generatedHead),
+    },
     plan: meta.plan ?? null,
     stats: {
       pageCount: pages.length,

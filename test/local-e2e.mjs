@@ -946,6 +946,21 @@ check('the knowledge graph answers modules, edges and impact', async ({ registry
   }
 })
 
+check('the panel flags source changes since the last generation', async ({ service, root }) => {
+  await service.generate({ root, mode: 'full', language: 'zh' })
+  const before = await buildPanelPayload(service, root)
+  assert.equal(before.repoStatus?.headChanged, false, 'a fresh generation matches the recorded head')
+  // Move the branch without running git: the plugin reads .git directly, so
+  // the test does the same and rewrites the loose ref.
+  const movedHead = `${'b'.repeat(40)}`
+  await fsp.writeFile(join(root, '.git', 'refs', 'heads', 'main'), `${movedHead}\n`, 'utf8')
+  const after = await buildPanelPayload(service, root)
+  assert.equal(after.repoStatus?.headChanged, true, 'a moved HEAD flags the wiki as stale')
+  assert.equal(after.repoStatus?.branch, 'main')
+  const status = await service.status(root)
+  assert.equal(status.head, movedHead, 'the status endpoint sees the moved head too')
+})
+
 check('progress, abort and export endpoints answer with real data', async ({ root, registry }) => {
   const byPath = new Map(registry.routes.map((route) => [route.path, route]))
 

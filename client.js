@@ -1,6 +1,6 @@
 /**
  * GENERATED FILE — edit `client/*.js` and run `node scripts/build-client.mjs`.
- * Bundle: 10 parts, version 0.12.1.
+ * Bundle: 10 parts, version 0.12.2.
  */
 /* ---- 00-preamble.js ----
  * Module loader, factory header and shared constants.
@@ -44,7 +44,7 @@ window.__ModuleLoader__.load({
     /** Keywords offered when a search returns nothing. */
     const SEARCH_SUGGESTIONS = ['architecture', 'module', 'flow', 'config', 'overview', 'build']
     /** The client bundle version; compared with the host generator version. */
-    const CLIENT_VERSION = '0.12.1'
+    const CLIENT_VERSION = '0.12.2'
     /** How long a graph payload may be reused before a silent refresh. */
     const GRAPH_TTL_MS = 30_000
     /** How often the open graph checks the source signature. */
@@ -174,6 +174,8 @@ window.__ModuleLoader__.load({
       langMissingHint: '当前只有',
       generateLang: '生成该语言版本',
       restartHint: '界面版本与宿主不一致，请重载面板',
+      repoChanged: '源码已更新',
+      repoChangedHint: '检测到源码变化，点击增量更新 Wiki',
       filterAll: '全部',
       filterFresh: '新鲜',
       filterStale: '过期',
@@ -331,6 +333,8 @@ window.__ModuleLoader__.load({
       langMissingHint: 'Available:',
       generateLang: 'Generate this language',
       restartHint: 'The panel bundle is older than the host; reload the panel',
+      repoChanged: 'Source moved on',
+      repoChangedHint: 'The source changed since the last run — click to update the wiki incrementally',
       filterAll: 'All',
       filterFresh: 'Fresh',
       filterStale: 'Stale',
@@ -2508,6 +2512,20 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
+        // Wiki freshness: the branch moved on since the last generation, so
+        // the pages may be out of date — one click runs the incremental update.
+        panel && panel.repoStatus && panel.repoStatus.headChanged
+          ? h(
+              'button',
+              {
+                className: 'codemap-badge-stale',
+                title: t('repoChangedHint'),
+                role: 'status',
+                onClick: () => void generate('update'),
+              },
+              t('repoChanged'),
+            )
+          : null,
         h(
           'nav',
           { className: 'codemap-tabs', 'aria-label': t('panel') },
