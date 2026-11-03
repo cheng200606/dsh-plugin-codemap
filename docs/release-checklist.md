@@ -1,7 +1,7 @@
 # 上线检查清单 · dsh-plugin-codemap
 
 > 面向 DeepSeek Harness 插件社区发布。逐项打勾，全部通过再发布。
-> 当前状态（0.13.0）：**本地全部通过**——质量闸门 `npm run check` 全绿、文档事实守卫 0 命中、打包演练通过；**发布动作待凭据**：本会话 `npm whoami` 返回 `ENEEDAUTH`，无法登录 npm（见 §5），GitHub 仓库已存在并已填好 owner。
+> 当前状态（0.13.0）：**本地全部通过**——质量闸门 `npm run check` 全绿、文档事实守卫 0 命中、打包演练通过；**发布动作待凭据**：本会话 `npm whoami` 返回 `ENEEDAUTH`（无法登录 npm），且本机无法连通 `github.com`（`git ls-remote` 连接失败），因此代码已提交到本地（`d04345d`）但**尚未推送**；GitHub 仓库已存在并已填好 owner。
 
 ---
 
@@ -69,8 +69,8 @@
 |---|---|---|---|
 | 5.1 | 创建 GitHub 仓库（公开） | `gh repo create dsh-plugin-codemap --public --source . --remote origin --push` | ✅ 已完成（`github.com/cheng200606/dsh-plugin-codemap`） |
 | 5.2 | 回填 `package.json` 的 owner | `homepage` / `repository` / `bugs` | ✅ 已填 `cheng200606` |
-| 5.3 | 提交并推送 0.13.0 | `git commit -am "feat: v0.13 可推广性收口"` → `git push origin main` | ⏳ 待推送（本地领先远端） |
-| 5.4 | 打 tag 并推送 | `git tag -a v0.13.0 -m "CodeMap 0.13.0"` → `git push origin v0.13.0` | ⏳ 待执行 |
+| 5.3 | 提交并推送 0.13.0 | `git commit -am "feat: v0.13 可推广性收口"` → `git push origin main` | 🟡 **已提交本地**（`d04345d`，36 个文件），⏳ 待推送（本会话无法连通 github.com） |
+| 5.4 | 打 tag 并推送 | `git tag -a v0.13.0 -m "CodeMap 0.13.0"` → `git push origin v0.13.0` | ⏳ 待执行（tag 未创建，避免本地 tag 与未发布的 npm 版本对不上） |
 | 5.5 | npm 登录 | `npm login`（registry 需切到 `https://registry.npmjs.org`） | ⏳ 本会话无凭据（`npm whoami` → `ENEEDAUTH`） |
 | 5.6 | 发布到 npm | `npm publish --access public`（或推 tag 触发 `.github/workflows/release.yml`） | ⏳ 待凭据；workflow 已就绪（需仓库 secret `NPM_TOKEN`） |
 | 5.7 | 更新市场索引与社区条目 | `market/index.json` 的 `versions` 追加 0.13.0 + `market/community-entry.yml` | ⏳ 待 npm 发布后执行（先发布再改索引，避免索引指向不存在的版本） |
