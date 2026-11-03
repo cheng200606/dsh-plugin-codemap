@@ -51,11 +51,3 @@ window.__ModuleLoader__.load({
     const RECENT_KEY = 'codemap:recent'
     /** Node count above which off-screen nodes are culled from the SVG. */
     const GRAPH_CULL_THRESHOLD = 120
-    /** The locale key of every panel state (the dictionaries use flat keys). */
-    const STATE_KEYS = {
-      idle: 'stateIdle',
-      loading: 'stateLoading',
-      ready: 'stateReady',
-      empty: 'stateEmpty',
-      error: 'stateError',
-    }

@@ -151,7 +151,12 @@ export function registerPanelRoutes(ctx, service) {
       const id = url.searchParams.get('id') ?? ''
       if (!id) {
         return errorResponse(
-          argumentError('缺少 id 参数', '请携带要打开的页面 id，例如 /api/codemap/page?id=architecture。'),
+          argumentError('缺少 id 参数', '请携带要打开的页面 id，例如 /api/codemap/page?id=architecture。', {
+            en: {
+              message: 'The page id is missing.',
+              hint: 'Send the id of the page to open, for example /api/codemap/page?id=architecture.',
+            },
+          }),
           ERROR_CODES.INVALID_ARGUMENT,
         )
       }
@@ -443,12 +448,17 @@ function rootHint(url) {
  *
  * @param {string} message
  * @param {string} hint
+ * @param {{ en?: { message?: string, hint?: string } }} [options] - the English
+ *   rendering of the same error.
  * @returns {Error}
  */
-function argumentError(message, hint) {
+function argumentError(message, hint, options = {}) {
   const error = new Error(message)
   error.code = ERROR_CODES.INVALID_ARGUMENT
   error.hint = hint
+  if (options.en) {
+    error.i18n = { zh: { message, hint }, en: options.en }
+  }
   return error
 }
 

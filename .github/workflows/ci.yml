@@ -1,0 +1,79 @@
+# 持续集成（CI）
+#
+# 背景：这个仓库长期没有 CI，五道质量门禁全靠人工跑 `npm run check`，
+# 于是出现过「生成的 client.js 陈旧」「文档宣称的数字与代码不符」「版本号三处不一致」
+# 等事故。本 workflow 把门禁固化成每次 push / PR 必跑的流水线。
+#
+# 门禁（全部来自 package.json 的 npm scripts，零第三方依赖）：
+#   1. check:client    —— 生成的 client.js 必须与 client/*.js 同步（产物一致性）
+#   2. check:version   —— package.json / src/version.js / client.js 三处版本一致
+#   3. check:docs      —— 文档与 UI 宣称的事实（命令名、路由数、测试计数）必须与代码一致
+#   4. test            —— test/client-graph.mjs + test/unit-config.mjs + test/local-e2e.mjs 三套测试
+#   5. verify:package  —— pack → 干净目录安装 → 真实加载 → 断言注册成功（打包可用性）
+#
+# 说明：test/ui-e2e.mjs 需要真实 DSH Web 地址与 Playwright，CI 跑不了，
+#      由该脚本自己干净地跳过，因此不接入本 workflow。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# 最小权限：CI 只读代码，不需要写回仓库。
+permissions:
+  contents: read
+
+# 同一分支的重复推送取消旧运行，避免同一个 PR 上堆积多次同结果的门禁。
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: 质量门禁（check + verify:package）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4.2.2
+
+      - name: 准备 Node.js 22
+        uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '22'
+          # 故意不启用 cache: npm —— 仓库没有 package-lock.json
+          # （零第三方依赖，从不提交 lockfile），npm 缓存需要 lockfile 的哈希作为缓存键。
+
+      # 本包零运行时依赖，装不装都能跑；这里仍然执行一次安装，
+      # 目的是让 node_modules 处于「已安装」状态，并显式禁止生成 lockfile：
+      #   --package-lock=false  不写 package-lock.json
+      #   --ignore-scripts       不跑任何生命周期脚本（prepare/postinstall 等）
+      #   --no-audit/--no-fund   不触发审计与募捐上报，减少网络往返
+      - name: 安装依赖（零依赖，且不生成 lockfile）
+        run: npm install --no-audit --no-fund --ignore-scripts --package-lock=false
+
+      - name: 质量门禁（产物一致性 / 版本一致性 / 文档事实 / 测试套件）
+        run: npm run check
+
+      - name: 打包可用性验证（pack → 干净目录安装 → 真实加载）
+        run: npm run verify:package
+
+      - name: 门禁必须是只读的，且不得产生 lockfile
+        run: |
+          set -uo pipefail
+          if [ -f package-lock.json ]; then
+            echo "::error::CI 不允许生成 package-lock.json（仓库从不提交 lockfile）"
+            exit 1
+          fi
+          dirty="$(git status --porcelain)"
+          if [ -n "$dirty" ]; then
+            echo "::error::门禁过程修改了工作区："
+            echo "$dirty"
+            git --no-pager diff
+            exit 1
+          fi
+          echo "工作区保持干净：门禁全部为只读。"

@@ -118,7 +118,9 @@ export async function buildPanelPayload(service, root, options = {}) {
   }
   const sections = [...sectionMap.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([id, pageIds]) => ({ id, label: id || '根目录', pages: pageIds }))
+    // `labelKey` lets the panel localise the fallback label; `label` stays the
+    // Chinese default for the clients that do not know the key yet.
+    .map(([id, pageIds]) => ({ id, labelKey: id ? '' : 'root', label: id || '根目录', pages: pageIds }))
 
   const client = await service.clientStatus()
   // Freshness: compare the branch HEAD the wiki was generated from with the

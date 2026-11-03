@@ -54,7 +54,7 @@ function searchTool(service) {
   return {
     name: 'codemap_search',
     description:
-      'Search the generated repository code map and return matching pages with a short excerpt. Use it before reading a page when the page id is unknown. The wiki is derived from the source tree and every key claim carries a path:line citation.',
+      'Search the generated repository code map and return matching pages with a short excerpt. Use it before reading a page when the page id is unknown. The wiki is derived from the source tree and every key claim carries a path:line citation. Requires an existing code map: when nothing matches, call codemap_status to see whether one exists and codemap_generate to build it. Do not use it to look up live source code — read the cited file instead.',
     parameters: {
       type: 'object',
       properties: {
@@ -123,7 +123,7 @@ function readTool(service) {
   return {
     name: 'codemap_read',
     description:
-      'Read one page of the generated repository code map. Returns the page markdown including its frontmatter and the path:line citations of its key claims. Use codemap_search to find a page id first.',
+      'Read one page of the generated repository code map. Returns the page markdown including its frontmatter and the path:line citations of its key claims. Use codemap_search to find a page id first. Requires an existing code map: call codemap_generate when the repository has none. Do not use it for a page id that codemap_search did not report.',
     parameters: {
       type: 'object',
       properties: {
@@ -181,7 +181,7 @@ function generateTool(service) {
   return {
     name: 'codemap_generate',
     description:
-      'Build or refresh the repository code map. "full" rescans the repository and regenerates every page; "update" only refreshes pages whose sources changed. The wiki is written under the repository (by default .dsh/codemap) and every page is checked for valid path:line citations.',
+      'Build or refresh the repository code map. "full" rescans the repository and regenerates every page; "update" only refreshes pages whose sources changed. The wiki is written under the repository (by default .dsh/codemap) and every page is checked for valid path:line citations. This is the only tool that writes files; call codemap_status first to decide between "full" and "update". Do not use "full" when only a few sources changed — "update" is cheaper and leaves the other pages untouched.',
     parameters: {
       type: 'object',
       properties: {
@@ -281,7 +281,7 @@ function statusTool(service) {
   return {
     name: 'codemap_status',
     description:
-      'Report the state of the repository code map without generating anything: whether a wiki exists, how many pages it has, whether the last generation finished completely, and whether the browser sidebar entry is composed and served. Call it before codemap_generate to decide between full and update mode.',
+      'Report the state of the repository code map without generating anything: whether a wiki exists, how many pages it has, whether the last generation finished completely, and whether the browser sidebar entry is composed and served. Call it before codemap_generate to decide between full and update mode. It never writes anything. Do not use it to read page content — use codemap_read for that.',
     parameters: {
       type: 'object',
       properties: {},
@@ -330,7 +330,9 @@ function statusTool(service) {
 
 function formatSearchHits(hits, total) {
   if (!hits || hits.length === 0) {
-    return `No wiki page matched the query (total=${total ?? 0}).`
+    // A silent empty result is indistinguishable from "the repository has no
+    // code map yet", so the text names both next steps.
+    return `No wiki page matched the query (total=${total ?? 0}). If the repository has no code map yet, call codemap_generate to build it, then search again; call codemap_status to check whether a code map exists.`
   }
   const header = `${hits.length} hit(s) (total=${total ?? hits.length}):`
   return [header, ...hits.map((hit) => `${hit.page_id} — ${hit.title} (${hit.path}, score=${hit.score})\n${hit.snippet}`)].join('\n\n')

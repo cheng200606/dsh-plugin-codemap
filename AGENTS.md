@@ -17,7 +17,7 @@ Rename map (v0.12): command `/wiki` → `/codemap`, tools `wiki_*` → `codemap_
   - `client.js` — browser half, **generated**: concatenated from `client/` segments by `scripts/build-client.mjs`; never hand-edit `client.js`
   - `client/` — segmented browser-half source (edit these: `00-preamble` … `90-apply`)
   - `src/` — service modules; `service.js` (`CodeMapService`) holds all business logic, `src/version.js` is the single version source
-  - `scripts/` — `build-client.mjs`, `check-version.mjs`, `verify-package.mjs`
+  - `scripts/` — `build-client.mjs`, `check-version.mjs`, `check-docs.mjs`, `verify-package.mjs`
   - `test/` — plain Node scripts, no test framework
   - `locale/` — `zh.json` / `en.json` UI strings
   - `market/` — DSH plugin-market index (`index.json`, format 1) + community entry
@@ -33,11 +33,16 @@ Rename map (v0.12): command `/wiki` → `/codemap`, tools `wiki_*` → `codemap_
 Run from `./` (Node ≥ 22 per `engines`, developed on 24):
 
 ```bash
-npm run check                     # full gate: build-client + check-version + both suites below
+npm run check                     # full gate: client bundle freshness + version + docs facts + all three suites
+npm run build:client              # regenerate client.js from client/*.js (same as `node scripts/build-client.mjs`)
+npm run check:client              # fail when client.js is stale (read-only; does not overwrite)
+npm run check:docs                # docs fact guard: forbidden old names + live facts + version strings
 node test/client-graph.mjs        # client-half self-proof unit tests (currently 12 checks)
-node test/local-e2e.mjs           # e2e suite: must stay all-PASS (currently 35 checks)
+node test/unit-config.mjs         # config surface unit tests (currently 10 checks)
+node test/local-e2e.mjs           # e2e suite: must stay all-PASS (currently 48 checks)
 node scripts/build-client.mjs     # regenerate client.js after editing client/*.js (--check = fail when stale)
 node scripts/check-version.mjs    # version consistency (src/version.js ↔ package.json ↔ generated copies)
+node scripts/check-docs.mjs       # documentation fact guard (runs standalone; also part of `npm run check`)
 node scripts/verify-package.mjs   # pack → clean-dir install → real load → assert registration
 node test/probe-coverage.mjs .    # optional coverage probe against a real repo
 DSH_WEB_URL="…" node test/ui-e2e.mjs   # opt-in Playwright browser regression (skips cleanly without URL/Playwright)
@@ -49,7 +54,7 @@ There is no tsc, eslint, or test framework. `test/local-e2e.mjs` builds a temp r
 
 - **Zero third-party dependencies.** Only `node:*` builtins and relative imports. Pure ESM JavaScript — no TypeScript, no bundler ("install and it works"). The committed `client.js` is generated from `client/*.js`: edit the segments and run `node scripts/build-client.mjs`; hand-edits to `client.js` are lost and `--check` fails on stale bundles.
 - **Never import `@deepseek-ai/cordis`** — it is not present in the DSH profile. Register the service via `ctx.provide('codeMap', service)` and register model tools as **raw JSON Schema** (no `defineTool` DSL).
-- **`ctx.codeMap` is the single implementation point.** Tools, the `/wiki` command, the prompt section, and the fetch routes are thin shells over it.
+- **`ctx.codeMap` is the single implementation point.** Tools, the `/codemap` command, the prompt section, and the fetch routes are thin shells over it.
 - **Generation is fully deterministic**: no model calls, and **never execute repo scripts or spawn git processes** (S0 reads `.git/` files directly). Incremental update compares per-page input hashes, not `git diff`.
 - **All writes stay inside `<repo>/<outputDir>`** (default `.dsh/codemap/`). Ignore rules and `SECRET_FILE_PATTERNS` (`.env`, `*.pem`, `*.key`, `secrets/**`, …) live in `src/scan.js` — keep them intact.
 - Host half and browser half communicate only via the fetch routes declared in `src/routes.js`: data routes `/api/codemap/{panel,page,search,generate,progress,abort,export,import,source,graph,impact}` plus `/api/codemap/app` (self-contained fallback page). The panel follows a chosen workspace via the optional `root` query hint (see the workspace-resolution walk in the gotchas below).
@@ -63,7 +68,7 @@ There is no tsc, eslint, or test framework. `test/local-e2e.mjs` builds a temp r
 - `ctx.fs` has no `mkdir` — `writeText` creates parent dirs; only fall back to `node:fs/promises` on ENOENT.
 - `systemPrompt.section()` requires `text` to be a single **string**; use `interpolate: false` to keep the prompt prefix stable (prompt-cache friendly).
 - `ctx.get(name)` throws when the service is missing → probe with `ctx.get(name, false)` and degrade gracefully.
-- Slash command names must match `/^[a-z][a-z0-9_-]*$/u` → register as `wiki`, not `/wiki`.
+- Slash command names must match `/^[a-z][a-z0-9_-]*$/u` → register as `codemap`, without a leading slash.
 - Do **not** declare `peerDependencies` — the plugin imports nothing from the host, so peers only add version-range risk. `engines.dsh` **is** declared as a compatibility guard (since v0.12: `">=0.2.1-rc.5 <0.3.0-0"` plus the `dsh.compatibility.dshReleases` matrix in `package.json`); keep the range and matrix aligned with real-machine checks. See delivery report §5.2-12 and §9.1-D1.
 - Versions have a single source: `src/version.js` (`PLUGIN_VERSION`). `scripts/check-version.mjs` keeps `package.json`, store-written wiki meta and the browser-half constant in sync — bump there and run the check before publishing.
 - **Read-only fetch routes must declare `requestBody: 'buffered'`** — with `'none'` the host's `connection.bridge()` takes the streaming branch and builds a `Request` with a body for a GET, which throws `TypeError: Request with GET/HEAD method cannot have body` and surfaces as an empty 400.
@@ -81,6 +86,8 @@ There is no tsc, eslint, or test framework. `test/local-e2e.mjs` builds a temp r
 - `docs/technical-reference.md` — current architecture & data contract (1 service + 4 model tools + `/codemap` command + 11 data fetch routes + panel).
 - `./README.md` — feature scope, config keys, install/use, directory map.
 - `docs/publishing.md` + `docs/release-checklist.md` — install paths, community/market listing, npm publish, pre-release checklist.
+- `docs/quality-scorecard.md` — **the five-dimension quality scorecard** (functionality / performance / stability / usability / docs & install): 0–5 anchors, pass thresholds, per-iteration re-scoring procedure, and the next round's directions. Update it with every release.
+- `docs/release-state.json` — machine-readable publish state (repository version / npm published version / pending flag). `scripts/check-docs.mjs` cross-checks it against `package.json` and `market/index.json`; keep it honest when publishing.
 - `迭代方案.md` — v2 iteration plan (priorities + host-contract evidence); update it when scope decisions change.
 - `docs/research-qoder-repo-wiki.md` — original design (v0.1 draft; background, not spec).
 - `docs/panel-and-competitive-analysis.md` — panel entry structure, interactions, data contract.

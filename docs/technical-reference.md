@@ -26,7 +26,7 @@
 | `POST /api/codemap/import` | 精确 Fetch 路由 | 从 `.qoder/codemap` 或 DSH JSON 包导入；导入前 `backupOutput()` 写时间戳备份 |
 | `GET /api/codemap/source` | 精确 Fetch 路由 | 读取 `path:line` 引用背后的源码片段：仅仓库相对路径、root 内、拒绝敏感文件、300 KB 上限 |
 | `GET /api/codemap/graph` · `GET /api/codemap/impact` | 精确 Fetch 路由 | 模块/文件级知识图谱（带 `signature/generatedAt/sourceHead`，支持 `signatureOnly=1` 轻量新鲜度探测）与模块上下游影响集 |
-| 侧栏图标 + 主面板 | 客户端槽位 | `sidebar.panellist`（id=`codemap`，order=50）+ `main`（key=`codemap`）；详见 [面板与竞品分析](../../docs/codemap-panel-and-competitive-analysis.md) |
+| 侧栏图标 + 主面板 | 客户端槽位 | `sidebar.panellist`（id=`codemap`，order=50）+ `main`（key=`codemap`）；详见 [面板与竞品分析](panel-and-competitive-analysis.md) |
 
 ### 1.2 服务方法
 
@@ -34,7 +34,7 @@
 class CodeMapService {
   resolveRoot(agent?)            // 会话工作目录 → 默认目录 → process.cwd()
   status(root)                   // 页面数 / 新鲜 / 过期 / 待复核 / 分支 / HEAD
-  plan(root, options?)           // 计算或读取 wiki_plan.yaml，并校验
+  plan(root, options?)           // 计算或读取 codemap_plan.yaml，并校验
   generate(request, signal)      // 全量生成
   update(request, signal)        // 增量刷新（只重写输入哈希变化的页面）
   search(root, query, options?)  // 检索
@@ -57,17 +57,17 @@ class CodeMapService {
 | --- | --- | --- |
 | S0 Preflight | 否 | 仓库根目录、Git 分支/HEAD（直接读 `.git/`，**不执行 git 进程**） |
 | S1 Index | 否 | 文件清单、语言分布、模块/符号/路由/配置键/依赖/脚本索引 |
-| S2 Plan | 否 | `wiki_plan.yaml`（人可手改；手改版本优先，源码映射始终由推导结果回填；旧计划自动补齐模块详情页） |
+| S2 Plan | 否 | `codemap_plan.yaml`（人可手改；手改版本优先，源码映射始终由推导结果回填；旧计划自动补齐模块详情页） |
 | S3 Evidence | 否 | 每页一个 `EvidencePack`：`claims[{claim, citations, confidence}]` + `fileDigests` + **叙述层 v2**（符号 JSDoc / 导入 / 被引用 / 路由 / 配置键） |
 | S4 Write | 否 | 按 EvidencePack 渲染页面（frontmatter + 七个固定小节，叙述段为空时省略） |
 | S5 Verify | 否 | 逐条核对 `path:line`：文件存在且行号在范围内 |
-| S6 Persist | 否 | 原子写入页面、`meta/*.json`、`wiki_plan.yaml`、知识卡 |
+| S6 Persist | 否 | 原子写入页面、`meta/*.json`、`codemap_plan.yaml`、知识卡 |
 
 ### 1.4 产物目录
 
 ```
 <repo>/.dsh/codemap/
-├── wiki_plan.yaml            # 人可编辑的页面规划
+├── codemap_plan.yaml        # 人可编辑的页面规划
 ├── meta/
 │   ├── codemap.json         # 全量元数据（设计文档 §5.9.2）
 │   ├── index.json            # 检索用轻量索引
@@ -109,7 +109,7 @@ class CodeMapService {
 
 1. 打开插件管理（Plugin Manager），选择「安装本地 Bundle / Install local bundle」。
 2. 目标目录填绝对路径：
-   `D:\ProfessionalSoftware\project\dsh-codemap\plugin\dsh-plugin-codemap`
+   `D:\ProfessionalSoftware\project\dsh-repo-wiki`（仓库根即 bundle 根，`index.js` 就在其中）
 3. 确认安装。成功后返回体中 `application` 应为 `applied`，`packageResult.exitCode` 为 `0`。
 4. Harness 会把该目录以 junction 方式链接到
    `C:\Users\<user>\.dsh\profiles\<profile>\node_modules\dsh-plugin-codemap`，
@@ -133,10 +133,14 @@ class CodeMapService {
         maxFiles: 8000
         maxPages: 24
         maxFileBytes: 524288
-        concurrency: 3
         defaultLanguage: 'zh'
         defaultTemplate: 'architecture'
-        autoUpdate: false
+        citationThreshold: 0.95
+        maxSearchPages: 40
+        cacheTtlMs: 5000
+        maxConcurrentReads: 3
+        clientBundleCheck: true
+        panelFallbackPage: true
 ```
 
 | 键 | 默认值 | 含义 |
@@ -145,10 +149,8 @@ class CodeMapService {
 | `maxFiles` | `8000` | 单次扫描的文件上限 |
 | `maxPages` | `24` | 页面数上限 |
 | `maxFileBytes` | `524288` | 单文件读取上限（512 KiB） |
-| `concurrency` | `3` | 预留：多 Agent 写入并发度（P1） |
 | `defaultLanguage` | `zh` | 默认语言（`zh` / `en`） |
 | `defaultTemplate` | `architecture` | 默认页面模板 |
-| `autoUpdate` | `false` | 会话开始时自动刷新过期页（P1） |
 | `citationThreshold` | `0.95` | 页面标记 fresh 所需的最低引用有效率 |
 | `maxSearchPages` | `40` | 检索语料读取的页面上限 |
 | `cacheTtlMs` | `5000` | 扫描/索引/语料缓存的复用时长（毫秒） |
@@ -157,6 +159,7 @@ class CodeMapService {
 | `panelFallbackPage` | `true` | 是否注册独立降级页 `/api/codemap/app` |
 
 未在 `config:` 中写出的键使用上表默认值；越界的数值会被夹取到合法区间而不是直接报错。
+v0.12 曾声明过 `concurrency` / `autoUpdate` 两个键，但代码从未读取，v0.13 已删除——旧 patch 行里的这两个键会被忽略（`src/schema.js` 的校验只遍历已知键），不影响既有安装。
 
 ### 2.4 使用
 
@@ -165,6 +168,7 @@ class CodeMapService {
 /codemap plan            # 看页面规划（不写文件）
 /codemap generate        # 全量生成
 /codemap update          # 增量刷新
+/codemap doctor          # 自检：版本三源 / 客户端陈旧 / 产物状态 / 工作区信任 / 注册计数 / 配置面
 /codemap export qoder    # 导出到 .qoder/codemap（Qoder 互操作）
 /codemap import qoder    # 从 .qoder/codemap 导入
 ```
@@ -233,12 +237,15 @@ class CodeMapService {
 │   ├── panel.js          # 面板 DTO / 单页 DTO（含 serverVersion、语言列表、页面 files）
 │   ├── panel-page.js     # 自包含降级页 HTML（/api/codemap/app）
 │   ├── client-graph.js   # 客户端半体自检：入图/取包/鉴权地址
-│   ├── errors.js         # 统一错误体 {code, message, hint}
+│   ├── errors.js         # 统一错误体 {code, message, hint, i18n:{zh,en}}
+│   ├── client-bundle.js  # 客户端拼接的唯一事实源（banner + 分段顺序 + 版本注入）
+│   ├── doctor.js         # /codemap doctor 六项只读自检
 │   └── routes.js         # 11 条数据 Fetch 路由 + 降级页
 └── test/
-    ├── local-e2e.mjs     # 服务端端到端（35 项）
+    ├── local-e2e.mjs     # 服务端端到端（48 项）
     ├── client-graph.mjs  # 客户端自检（12 项）
-    ├── ui-e2e.mjs        # Playwright 浏览器回归（18 项；无 URL 跳过）
+    ├── unit-config.mjs   # 配置面单测（10 项）
+    ├── ui-e2e.mjs        # Playwright 浏览器回归（20 项；无 URL 跳过）
     ├── probe-coverage.mjs # 覆盖率探针
     └── debug-export.mjs  # 调试脚本
 ```
@@ -246,9 +253,10 @@ class CodeMapService {
 ## 4. 自测
 
 ```bash
-cd plugin/dsh-plugin-codemap
-npm run build                    # 重新生成 client.js（改 client/ 后必跑）
-npm run check                    # 构建 + 版本一致 + client-graph 12 项 + e2e 35 项
+npm run build:client             # 重新生成 client.js（改 client/ 后必跑）
+npm run check                    # 陈旧检测 + 版本三源 + 文档事实 + client-graph 12 项 + unit-config 10 项 + e2e 48 项
+npm run check:docs               # 只跑文档事实守卫（禁词 + 实时事实 + 版本串）
+npm run verify:package           # 打包 → 空目录安装 → 真加载 → 断言注册
 node test/probe-coverage.mjs .   # 覆盖率探针（可选）
 
 # 浏览器回归（可选，需 Playwright 与运行中的 DSH Web）
@@ -266,7 +274,7 @@ DSH_WEB_URL="http://127.0.0.1:3081/?token=..." node test/ui-e2e.mjs
 | 设计文档（§5.5） | 本实现 | 原因 |
 | --- | --- | --- |
 | TypeScript + `lib/` 产物 | 纯 ESM JavaScript，源码即产物 | profile 内无 `tsc`；零构建步骤才能做到「安装即用」 |
-| peerDependencies 精确锁版本 | 无 peerDependencies，也不声明 `engines.dsh` | 实机校验规则：`engines.dsh` 一旦存在就是唯一校验项；`@deepseek-ai/cordis` 永不参与范围校验；未安装的 peer 不算错误。插件本身也不 import 它 |
+| peerDependencies 精确锁版本 | 无 peerDependencies；`engines.dsh` 声明为兼容性护栏（`>=0.2.1-rc.5 <0.3.0-0`，配 `dsh.compatibility.dshReleases` 矩阵） | 实机校验规则：`engines.dsh` 一旦存在就是唯一校验项；`@deepseek-ai/cordis` 永不参与范围校验；未安装的 peer 不算错误。插件本身也不 import 它 |
 | 调用模型生成正文 | 确定性生成 + 叙述层 v2（索引事实与 JSDoc） | 离线可跑、引用可复算；可选模型叙述层保留为后续路线 |
 | 8–12 页 | 7 页起（按仓库结构增减；显著模块自动加详情页，上限 24） | 路由/配置/数据页是条件页，仓库没有对应文件时不生成 |
 | `dsh` 版本 `0.2.2-alpha.2` | 实测 `0.2.1-rc.5` | 设计文档写于更早的版本假设，见交付报告的勘误项 |

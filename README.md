@@ -57,11 +57,11 @@ AI 编程助手进入一个陌生仓库时，最贵的两件事是**读源码**�
 | `codemap_generate` | 生成/增量刷新代码地图（自动规划 → 收集证据 → 渲染 → 校验引用） |
 | `codemap_status` | 报告页面数、上次运行是否完整、面板入口状态，不触发生成 |
 
-**斜杠命令**：`/codemap status | plan | generate | update | export | import | help`
+**斜杠命令**：`/codemap status | plan | generate | update | doctor | export | import | help`（`doctor` 为只读自检：版本三源 / 客户端陈旧 / 产物状态 / 工作区信任 / 注册计数 / 配置面）
 
 **侧栏面板**：左侧栏图标 → 中央面板，提供页面树、搜索（状态过滤 + 高亮）、知识图谱（拖拽/缩放/下钻）、知识卡片库、引用点击直达源码片段。
 
-**产物**：`.<repo>/.dsh/codemap/`，纯 Markdown + JSON，可 diff、可手改、可随 Git 共享；还能一键导出成 `.qoder/repowiki` 与 Qoder 互操作。
+**产物**：`.<repo>/.dsh/codemap/`，纯 Markdown + JSON，可 diff、可手改、可随 Git 共享；还能一键导出成 `.qoder/codemap` 与 Qoder 互操作。
 
 ## 安装
 
@@ -69,7 +69,7 @@ AI 编程助手进入一个陌生仓库时，最贵的两件事是**读源码**�
 |---|---|---|
 | 插件市场 | 市场 → 添加源 → 搜索 `codemap` | 已收录后最省事 |
 | 命令行（Git） | `dsh plugin add git+https://github.com/cheng200606/dsh-plugin-codemap.git` | **现在就能用**，无需 npm |
-| 命令行（npm） | `dsh plugin add dsh-plugin-codemap` | 已发布 0.12.1 |
+| 命令行（npm） | `dsh plugin add dsh-plugin-codemap` | npm 已发布 0.12.1（0.13.0 **待发布**，见 [发布状态](docs/release-state.json)） |
 | 本地开发 | `link:` 到 profile | 改代码 |
 
 ### 方式一：从 Git 直接安装（当前可用）
@@ -96,7 +96,7 @@ dsh plugin add git+https://github.com/cheng200606/dsh-plugin-codemap.git
 dsh plugin add dsh-plugin-codemap          # 或 dsh plugin add dsh-plugin-codemap@0.12.1
 ```
 
-已发布在 npm：<https://www.npmjs.com/package/dsh-plugin-codemap>。
+已发布在 npm：<https://www.npmjs.com/package/dsh-plugin-codemap>（当前 npm latest 为 0.12.1；仓库已在 0.13.0，**待发布**）。
 
 ### 方式四：本地开发（link）
 
@@ -115,7 +115,7 @@ npm run check        # 无运行时依赖，这里只跑构建与回归
 }
 ```
 
-`pnpm install` 后重启 Harness。改完浏览器半体（`client/*.js`）要 `npm run build` 重新生成 `client.js`。
+`pnpm install` 后重启 Harness。改完浏览器半体（`client/*.js`）要 `npm run build:client` 重新生成 `client.js`。
 
 完整发布流程与收录规则见 [发布与安装](docs/publishing.md)。
 
@@ -126,6 +126,7 @@ npm run check        # 无运行时依赖，这里只跑构建与回归
 ```
 /codemap generate          # 为当前仓库生成代码地图
 /codemap status            # 查看页面数与上次运行状态
+/codemap doctor            # 只读自检：版本 / 产物 / 信任 / 注册 / 配置（装完先跑这个）
 ```
 
 **让模型用它**：直接问"这个仓库的鉴权流程是怎样的"，模型会自动调用 `codemap_search` / `codemap_read`；必要时用 `codemap_generate` 现场构建。
@@ -160,8 +161,10 @@ confidence: high
 
 ```bash
 npm install          # 无运行时依赖
-npm run build        # client/*.js → client.js（带版本注入与语法校验）
-npm run check        # 构建 + 版本一致性 + 客户端自检 + 端到端测试
+npm run build:client # client/*.js → client.js（带版本注入与语法校验）
+npm run check        # 陈旧检测 + 版本三源 + 文档事实 + client-graph 12 + unit-config 10 + e2e 48
+npm run check:docs   # 只跑文档事实守卫（禁词 + 实时事实 + 版本串）
+npm run verify:package # 打包 → 空目录安装 → 真加载 → 断言注册
 npm test             # 仅测试
 ```
 
@@ -177,9 +180,9 @@ DSH_WEB_URL="http://127.0.0.1:3081/?token=..." node test/ui-e2e.mjs
 index.js            插件入口：注册服务、工具、命令、提示词段、面板路由
 client.js           浏览器半体（生成产物，勿直接改）
 client/             浏览器半体源码：10 个分段，构建脚本按序拼接
-src/                服务端：扫描/索引/规划/证据/渲染/校验/检索/服务/路由
-test/               local-e2e（服务端）、client-graph（自检）、ui-e2e（浏览器）
-scripts/            build-client（拼接 + 版本注入）、check-version
+src/                服务端：扫描/索引/规划/证据/渲染/校验/检索/服务/路由/自检
+test/               local-e2e（服务端 48 项）、client-graph（12 项）、unit-config（10 项）、ui-e2e（浏览器 20 项）
+scripts/            build-client（拼接 + 版本注入）、check-version、check-docs（文档事实守卫）、verify-package（打包演练）
 ```
 
 ## 兼容性
@@ -216,7 +219,7 @@ Highlights:
 - **Interactive** — a Web panel with a pannable dependency graph, page tree, search with status filters and source peek.
 - **Zero dependencies** — only `node:*` built-ins; installs in one step.
 
-Install from the DeepSeek Harness plugin market, or `npm install -g dsh-plugin-codemap`.
+Install from the DeepSeek Harness plugin market, or with `dsh plugin add dsh-plugin-codemap` (or `dsh plugin add git+https://github.com/cheng200606/dsh-plugin-codemap.git` for the Git path).
 
 ## License
 

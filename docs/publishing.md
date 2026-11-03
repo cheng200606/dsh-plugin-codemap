@@ -1,6 +1,6 @@
 # 发布与安装
 
-> 适用版本：`dsh-plugin-codemap@0.12.1` ｜ 更新：2026-11-01 ｜ 相关：[发布检查清单](release-checklist.md)
+> 适用版本：npm 已发布 `0.12.1` ｜ 仓库版本 `0.13.0`（待发布）｜ 更新：2026-11-04 ｜ 相关：[发布检查清单](release-checklist.md)、[发布状态](release-state.json)
 
 本文说明三条**把插件交付到别人机器上**的路径，以及把插件收录进 DeepSeek Harness 插件社区（Discover / 市场）的完整流程。
 
@@ -77,7 +77,11 @@ npm publish --access public
 npm view dsh-plugin-codemap version dist.tarball repository.url
 ```
 
-**当前状态**：`0.12.0`（2026-11-01）与 `0.12.1`（同日补丁：弹层遮挡修复）均已发布到 npmjs（maintainer `chengxia`），`dist-tags.latest = 0.12.1`，tarball 约 199 kB / 48 个文件。
+**当前状态**：`0.12.0`（2026-11-01）与 `0.12.1`（同日补丁：弹层遮挡修复）均已发布到 npmjs（maintainer `chengxia`），`dist-tags.latest = 0.12.1`，tarball 约 199 kB / 48 个文件。**仓库当前版本为 `0.13.0`，尚未发布到 npm**（本会话 `npm whoami` 返回 `ENEEDAUTH`，无发布凭据），机器可读状态见 [`release-state.json`](release-state.json)。
+
+> **待发布版本的发布路径**（v0.13.0 起）：仓库已具备自动化发布通道——推送 `v*` 标签会触发 `.github/workflows/release.yml`，依次执行「校验标签版本 = `package.json` 版本 → `npm run check` → `npm run verify:package` → 探测 registry 是否已有该版本（已有则跳过发布，幂等）→ `npm publish` → 生成 GitHub Release」。该流程需要仓库 secret `NPM_TOKEN`；没有该 secret 时，改为本机执行 `npm login` 后 `npm publish --access public` 即可，`prepublishOnly` 会自动跑完整门禁。
+>
+> 在真正发布之前，`market/index.json` 的版本指针**保持指向已发布的 `0.12.1`**——市场索引指向一个不存在的版本会让安装直接失败。`scripts/check-docs.mjs` 会强制核对这一点（索引版本必须等于 `release-state.json` 的 `npmPublishedVersion`）。
 
 > 首次发布会留下一个 `0.0.0-stage` 占位版本（npm 的 staging 记录），`latest` 不受影响；清理它需要 `npm unpublish` 权限，当前 token 被拒（403）。忽略即可。
 

@@ -1,0 +1,193 @@
+# 发布（Release）
+#
+# 只在两种情况下触发：
+#   1. 手动 workflow_dispatch —— 必须给出一个已存在的 tag，例如 v0.13.0
+#   2. 推送形如 v* 的 tag
+# 普通 push 绝不自动发布。
+#
+# 发布流程：解析并检出 tag → 校验 tag 与 package.json 版本一致 → 跑完整门禁
+#           → npm publish → 创建 GitHub Release。
+#
+# 幂等策略（重跑同一次发布不会炸）：
+#   - npm 上已存在该版本 → 跳过 npm publish，继续后面的 GitHub Release 步骤；
+#   - npm publish 报冲突（版本已被抢先发布）→ 复查 registry，确认存在即视为成功；
+#   - GitHub Release 已存在 → 跳过创建。
+#
+# 前置条件（仓库设置 → Secrets and variables → Actions → Repository secrets）：
+#   NPM_TOKEN —— npm 发布凭据（Automation Token 或 granular access token，
+#                需要 publish 权限；开启 2FA 的账号请用 automation token）。
+#                注意：setup-node 写入的 .npmrc 引用 ${NODE_AUTH_TOKEN}，
+#                该 secret 缺失时 npm 会因鉴权失败而报错，这正是期望的行为。
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 git tag，例如 v0.13.0（该 tag 必须已经推送到远端）'
+        required: true
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+# 创建 GitHub Release 需要写权限；发布到 npm 用的是 NPM_TOKEN，与 GITHUB_TOKEN 无关。
+permissions:
+  contents: write
+
+# 发布不取消进行中的运行：发布到一半被打断的版本不应被新的运行悄悄掐断。
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: 发布到 npm 并创建 GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      PKG: dsh-plugin-codemap
+      # 发布凭据来自仓库 secret NPM_TOKEN（不是 GITHUB_TOKEN）。
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+    steps:
+      - name: 检出代码与完整历史（发布需要 tag 与提交历史）
+        uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: 准备 Node.js 22 与 npm registry
+        uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '22'
+          registry-url: https://registry.npmjs.org
+
+      # tag 来源：手动触发用输入值，推 tag 触发用 ref 名。
+      # 放进 env 而不是直接插进脚本，避免把用户输入当代码执行。
+      - name: 解析发布 tag
+        id: meta
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::tag 格式非法：$TAG（期望形如 v0.13.0）"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "发布目标：$TAG（版本 ${TAG#v}）"
+
+      - name: 检出 tag 对应的提交
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # checkout 已按 fetch-depth: 0 取回全部 tag；这里再抓一次只是兜底，失败不阻断。
+          git fetch --force --tags || echo "::warning::git fetch 失败，继续使用已检出的 tag。"
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::仓库里没有 tag $TAG；请先创建并推送该 tag，再回来发布。"
+            exit 1
+          fi
+          git checkout --detach "refs/tags/$TAG"
+          echo "当前提交：$(git rev-parse --short HEAD)"
+
+      - name: 校验 tag 与 package.json 版本一致
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          actual="$(npm pkg get version | tr -d '"')"
+          if [ "$VERSION" != "$actual" ]; then
+            echo "::error::tag 版本（$VERSION）与 package.json 版本（$actual）不一致，拒绝发布。"
+            exit 1
+          fi
+          echo "版本一致：$actual"
+
+      # 零依赖，且不写 lockfile（仓库从不提交 package-lock.json）。
+      - name: 安装依赖（零依赖，且不生成 lockfile）
+        run: npm install --no-audit --no-fund --ignore-scripts --package-lock=false
+
+      - name: 发布前质量门禁
+        run: npm run check
+
+      - name: 打包可用性验证
+        run: npm run verify:package
+
+      # 只读查询用公开 registry HTTP 接口，避免依赖 npm 鉴权（读不需要 token）。
+      - name: 判断 npm 上是否已存在该版本（幂等）
+        id: registry
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -uo pipefail
+          code="$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$PKG/$VERSION" 2>/dev/null)"
+          code="${code:-000}"
+          if [ "$code" = "200" ]; then
+            echo "::notice::$PKG@$VERSION 已存在于 npm，跳过 npm publish（幂等）。"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" = "404" ]; then
+            echo "$PKG@$VERSION 尚未发布，准备发布。"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::registry 查询未给出确定结果（HTTP $code），仍尝试发布。"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 发布到 npm
+        id: publish
+        if: steps.registry.outputs.published != 'true'
+        run: |
+          set -uo pipefail
+          if npm publish --access public; then
+            echo "::notice::发布成功：$PKG@$VERSION"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            code=$?
+            echo "::error::npm publish 失败（退出码 $code）"
+            # 复查 registry：该版本此刻若已存在，说明是并发/重跑导致的冲突，按幂等处理。
+            http="$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$PKG/$VERSION" 2>/dev/null)"
+            http="${http:-000}"
+            if [ "$http" = "200" ]; then
+              echo "::notice::该版本此刻已存在于 npm（并发发布或重跑），按幂等成功处理。"
+              echo "published=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::该版本尚未出现在 npm 上，属于真实发布失败。"
+              exit "$code"
+            fi
+          fi
+
+      # 安全顺序：npm 发布成功（或确认已存在）之后才创建 GitHub Release；
+      # 上一步失败时本步骤会被跳过，不会出现「Release 已建但 npm 上没有版本」的空状态。
+      - name: 创建 GitHub Release
+        if: steps.publish.outputs.published == 'true' || steps.registry.outputs.published == 'true'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::GitHub Release $TAG 已存在，跳过创建（幂等）。"
+            exit 0
+          fi
+          gh release create "$TAG" --generate-notes --title "$TAG"
+
+      - name: 复核发布结果（仅提示，不改变结论）
+        if: always()
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -uo pipefail
+          code="000"
+          for _ in 1 2 3; do
+            code="$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$PKG/$VERSION" 2>/dev/null)"
+            code="${code:-000}"
+            [ "$code" = "200" ] && break
+            sleep 5
+          done
+          if [ "$code" = "200" ]; then
+            echo "::notice::npm 上已确认 $PKG@$VERSION。"
+          else
+            echo "::warning::npm 上暂未确认 $PKG@$VERSION（HTTP $code），请人工核对。"
+          fi

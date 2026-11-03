@@ -6,52 +6,42 @@
  * browser half. Splitting the source keeps the panel maintainable without
  * introducing a bundler, a module loader or a dependency.
  *
+ * The concatenation rule itself lives in `src/client-bundle.js`, so the
+ * `/codemap doctor` self-check can rebuild the bundle in memory and tell
+ * whether the committed `client.js` is stale without running this script.
+ *
  * Usage:
  *   node scripts/build-client.mjs          # regenerate client.js
  *   node scripts/build-client.mjs --check  # fail when client.js is stale
  */
-import { readdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const root = join(here, '..')
-const partsDir = join(root, 'client')
-const outputPath = join(root, 'client.js')
+import {
+  buildClientSource,
+  clientBundleSyntaxError,
+  clientPartNames,
+  sameClientSource,
+  PLUGIN_ROOT,
+  CLIENT_BUNDLE_FILENAME,
+} from '../src/client-bundle.js'
+
+const outputPath = join(PLUGIN_ROOT, CLIENT_BUNDLE_FILENAME)
 const checkOnly = process.argv.includes('--check')
 
-const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-const parts = (await readdir(partsDir))
-  .filter((name) => name.endsWith('.js'))
-  .sort()
-
-const chunks = []
-for (const name of parts) {
-  chunks.push(await readFile(join(partsDir, name), 'utf8'))
-}
-const banner = [
-  '/**',
-  ' * GENERATED FILE — edit `client/*.js` and run `node scripts/build-client.mjs`.',
-  ` * Bundle: ${parts.length} parts, version ${manifest.version}.`,
-  ' */',
-  '',
-].join('\n')
-const source = `${banner}${chunks.join('\n').replaceAll('__CODEMAP_VERSION__', manifest.version)}`
+const parts = await clientPartNames()
+const source = await buildClientSource(parts)
 
 // Compile without executing: a syntax error must fail the build, not the panel.
-try {
-  // eslint-disable-next-line no-new-func
-  new Function(source)
-} catch (error) {
-  console.error(`client bundle has a syntax error: ${error.message}`)
+const syntaxError = clientBundleSyntaxError(source)
+if (syntaxError) {
+  console.error(`client bundle has a syntax error: ${syntaxError.message}`)
   process.exit(1)
 }
 
 if (checkOnly) {
   const current = await readFile(outputPath, 'utf8')
-  // Git may check the file out with CRLF on Windows; only content matters.
-  const normalize = (text) => text.replace(/\r\n/g, '\n')
-  if (normalize(current) !== normalize(source)) {
+  if (!sameClientSource(current, source)) {
     console.error('client.js is stale; run `node scripts/build-client.mjs`')
     process.exit(1)
   }

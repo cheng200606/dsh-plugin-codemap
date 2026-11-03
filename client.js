@@ -1,6 +1,6 @@
 /**
  * GENERATED FILE — edit `client/*.js` and run `node scripts/build-client.mjs`.
- * Bundle: 10 parts, version 0.12.2.
+ * Bundle: 10 parts, version 0.13.0.
  */
 /* ---- 00-preamble.js ----
  * Module loader, factory header and shared constants.
@@ -44,7 +44,7 @@ window.__ModuleLoader__.load({
     /** Keywords offered when a search returns nothing. */
     const SEARCH_SUGGESTIONS = ['architecture', 'module', 'flow', 'config', 'overview', 'build']
     /** The client bundle version; compared with the host generator version. */
-    const CLIENT_VERSION = '0.12.2'
+    const CLIENT_VERSION = '0.13.0'
     /** How long a graph payload may be reused before a silent refresh. */
     const GRAPH_TTL_MS = 30_000
     /** How often the open graph checks the source signature. */
@@ -55,14 +55,6 @@ window.__ModuleLoader__.load({
     const RECENT_KEY = 'codemap:recent'
     /** Node count above which off-screen nodes are culled from the SVG. */
     const GRAPH_CULL_THRESHOLD = 120
-    /** The locale key of every panel state (the dictionaries use flat keys). */
-    const STATE_KEYS = {
-      idle: 'stateIdle',
-      loading: 'stateLoading',
-      ready: 'stateReady',
-      empty: 'stateEmpty',
-      error: 'stateError',
-    }
 
 /* ---- 10-locale.js ----
  * Chinese/English dictionaries and the translator.
@@ -70,8 +62,12 @@ window.__ModuleLoader__.load({
  */
     const zh = {
       panel: '代码地图',
+      /** 面板 UI 自身的语言标记：宿主按界面语言挑选字典，字典把自己的语言写在这里。 */
+      uiLocale: 'zh',
       loading: '正在加载代码地图…',
+      loadingStatus: '正在加载代码地图，请稍候…',
       idle: '准备中…',
+      idleHint: '正在读取仓库信息与 Wiki 状态…',
       empty: '还没有生成 Wiki。点击「生成」为当前仓库建立知识层。',
       failed: '加载失败',
       errorTitle: '出错了',
@@ -83,6 +79,7 @@ window.__ModuleLoader__.load({
       search: '搜索页面',
       searchPlaceholder: '输入关键词，例如 architecture',
       searching: '搜索中…',
+      searchFailed: '搜索失败，请重试',
       pages: '页面',
       cards: '知识卡片',
       noResults: '没有匹配的页面',
@@ -93,14 +90,12 @@ window.__ModuleLoader__.load({
       sectionFlows: '流程',
       sectionOperations: '运维',
       sectionNotes: '备注',
+      treeEmpty: '还没有可浏览的页面',
       generated: '生成于',
       citations: '引用',
       status: '状态',
       confidence: '置信度',
-      source: '来源',
       emptyRepo: '未找到仓库',
-      runtime: '运行环境',
-      back: '返回列表',
       language: '语言',
       repository: '仓库',
       overview: '总览',
@@ -114,16 +109,15 @@ window.__ModuleLoader__.load({
       runFailed: '失败',
       runRunning: '进行中',
       toc: '本页目录',
-      copyCitation: '引用（点击复制）',
-      copied: '已复制',
       stale: '过期',
       needsReview: '待复核',
       draft: '草稿',
       progressTitle: '生成文档中',
       progressDoneLabel: '已完成',
       progressInFlight: '进行中',
+      progressPollFailed: '生成进度刷新失败，稍后自动重试',
       cancel: '取消',
-      exporting: '导出中…',
+      cancelFailed: '取消生成失败，请稍后重试',
       exportTip: '导出 Wiki（写入 .qoder/codemap）',
       exported: '已导出',
       exportedFiles: '个文件到 .qoder/codemap',
@@ -134,9 +128,8 @@ window.__ModuleLoader__.load({
       helpCitations: '引用约定',
       helpCitationsBody: '正文里的路径:行号 chip 可点击复制，回到源码核对原文。',
       helpEntries: '其它入口',
-      helpEntriesBody: '模型工具 codemap_search / codemap_read / codemap_generate / codemap_status；斜杠命令 /wiki。',
+      helpEntriesBody: '模型工具 codemap_search / codemap_read / codemap_generate / codemap_status；斜杠命令 /codemap。',
       newBadge: '本次生成',
-      pagesCount: '页',
       wikiFiles: '页面文件',
       graph: '图谱',
       graphTitle: '工程知识图谱',
@@ -148,7 +141,6 @@ window.__ModuleLoader__.load({
       graphFit: '适配画布',
       graphZoomIn: '放大',
       graphZoomOut: '缩小',
-      graphReset: '重置视图',
       graphLegendModule: '模块',
       graphLegendFile: '文件',
       graphLegendImpact: '影响范围',
@@ -156,13 +148,12 @@ window.__ModuleLoader__.load({
       graphEdgeCount: '关系',
       graphStale: '数据可能已过期',
       graphStaleHint: '源码已变化，点击刷新重建图谱',
-      graphFreshAt: '更新于',
       openSource: '打开源码',
       sourceTitle: '源码片段',
-      sourceCopy: '复制引用',
       sourceError: '无法读取源码',
       sourceClose: '关闭',
       importMenu: '更多',
+      moreActions: '更多操作',
       importQoder: '从 .qoder/codemap 导入',
       importDsh: '导入 DSH 导出包',
       importTitle: '确认导入',
@@ -176,6 +167,7 @@ window.__ModuleLoader__.load({
       restartHint: '界面版本与宿主不一致，请重载面板',
       repoChanged: '源码已更新',
       repoChangedHint: '检测到源码变化，点击增量更新 Wiki',
+      freshnessCheckFailed: '无法检查源码是否变化',
       filterAll: '全部',
       filterFresh: '新鲜',
       filterStale: '过期',
@@ -188,8 +180,6 @@ window.__ModuleLoader__.load({
       cardLink: '查看知识卡',
       sidebarOpen: '显示目录',
       sidebarClose: '隐藏目录',
-      densityComfort: '舒适',
-      densityCompact: '紧凑',
       impactUpstream: '上游',
       impactDownstream: '下游',
       graphLocate: '定位模块',
@@ -200,37 +190,36 @@ window.__ModuleLoader__.load({
       filesUnit: '文件',
       locUnit: '行',
       graphLoadingLabel: '正在构建图谱…',
-      graphZoom: '缩放',
       selectNodeTip: '点击节点查看详情与影响范围',
       tabsWiki: 'Wiki',
       tabsCards: '卡片',
-      tabsProjects: '项目',
       emptyTitle: '还没有生成 Wiki',
       overviewEyebrow: 'REPOSITORY KNOWLEDGE',
       searchClear: '清空搜索',
       cardsOverview: '知识卡片概览',
       cardSearch: '搜索知识卡片',
       cardOpen: '打开卡片',
-      parentKnowledge: '父级知识',
-      includedKnowledge: '包含知识',
       lastUpdated: '最近更新',
       projects: '项目',
       projectsTitle: '项目 Wiki 概览',
       projectsHint: '点击任意工作区查看它的代码地图',
+      projectsEmpty: '没有发现可用的工作区',
       generatedOk: '已生成',
       generatedMissing: '未生成',
       generatedRunning: '生成中',
-      stateIdle: '空闲',
       stateLoading: '加载中',
       stateReady: '就绪',
-      stateEmpty: '空',
-      stateError: '错误',
     }
 
     const en = {
       panel: 'CodeMap',
+      /** The UI language of the panel itself: the host picks a dictionary, and the
+       *  dictionary states which language it is. */
+      uiLocale: 'en',
       loading: 'Loading the code map…',
+      loadingStatus: 'Loading the code map, please wait…',
       idle: 'Preparing…',
+      idleHint: 'Reading the repository and the wiki status…',
       empty: 'No wiki yet. Click Generate to build the knowledge layer for this repository.',
       failed: 'Failed to load',
       errorTitle: 'Something went wrong',
@@ -242,6 +231,7 @@ window.__ModuleLoader__.load({
       search: 'Search pages',
       searchPlaceholder: 'A keyword, for example architecture',
       searching: 'Searching…',
+      searchFailed: 'Search failed, please retry',
       pages: 'Pages',
       cards: 'Knowledge cards',
       noResults: 'No matching page',
@@ -252,14 +242,12 @@ window.__ModuleLoader__.load({
       sectionFlows: 'Flows',
       sectionOperations: 'Operations',
       sectionNotes: 'Notes',
+      treeEmpty: 'No pages to browse yet',
       generated: 'Generated',
       citations: 'Citations',
       status: 'Status',
       confidence: 'Confidence',
-      source: 'Source',
       emptyRepo: 'Repository not found',
-      runtime: 'Runtime',
-      back: 'Back to list',
       language: 'Language',
       repository: 'Repository',
       overview: 'Overview',
@@ -273,16 +261,15 @@ window.__ModuleLoader__.load({
       runFailed: 'failed',
       runRunning: 'running',
       toc: 'On this page',
-      copyCitation: 'citation (click to copy)',
-      copied: 'Copied',
       stale: 'stale',
       needsReview: 'review',
       draft: 'draft',
       progressTitle: 'Generating pages',
       progressDoneLabel: 'done',
       progressInFlight: 'in flight',
+      progressPollFailed: 'Could not refresh the generation progress; it retries automatically',
       cancel: 'Cancel',
-      exporting: 'Exporting…',
+      cancelFailed: 'Could not cancel the run; please try again',
       exportTip: 'Export the wiki (writes .qoder/codemap)',
       exported: 'Exported',
       exportedFiles: 'files to .qoder/codemap',
@@ -293,9 +280,8 @@ window.__ModuleLoader__.load({
       helpCitations: 'Citations',
       helpCitationsBody: 'Click a path:line chip in the text to copy it and check the original source.',
       helpEntries: 'Other entries',
-      helpEntriesBody: 'Model tools codemap_search / codemap_read / codemap_generate / codemap_status; slash command /wiki.',
+      helpEntriesBody: 'Model tools codemap_search / codemap_read / codemap_generate / codemap_status; slash command /codemap.',
       newBadge: 'this run',
-      pagesCount: 'pages',
       wikiFiles: 'Wiki files',
       graph: 'Graph',
       graphTitle: 'Engineering knowledge graph',
@@ -307,7 +293,6 @@ window.__ModuleLoader__.load({
       graphFit: 'Fit to canvas',
       graphZoomIn: 'Zoom in',
       graphZoomOut: 'Zoom out',
-      graphReset: 'Reset view',
       graphLegendModule: 'Module',
       graphLegendFile: 'File',
       graphLegendImpact: 'Impact',
@@ -315,13 +300,12 @@ window.__ModuleLoader__.load({
       graphEdgeCount: 'links',
       graphStale: 'Data may be outdated',
       graphStaleHint: 'The source changed; refresh to rebuild the graph',
-      graphFreshAt: 'Updated',
       openSource: 'Open source',
       sourceTitle: 'Source peek',
-      sourceCopy: 'Copy citation',
       sourceError: 'Could not read the source',
       sourceClose: 'Close',
       importMenu: 'More',
+      moreActions: 'More actions',
       importQoder: 'Import from .qoder/codemap',
       importDsh: 'Import a DSH bundle',
       importTitle: 'Confirm import',
@@ -335,6 +319,7 @@ window.__ModuleLoader__.load({
       restartHint: 'The panel bundle is older than the host; reload the panel',
       repoChanged: 'Source moved on',
       repoChangedHint: 'The source changed since the last run — click to update the wiki incrementally',
+      freshnessCheckFailed: 'Could not check whether the source changed',
       filterAll: 'All',
       filterFresh: 'Fresh',
       filterStale: 'Stale',
@@ -347,8 +332,6 @@ window.__ModuleLoader__.load({
       cardLink: 'Open the knowledge card',
       sidebarOpen: 'Show the page tree',
       sidebarClose: 'Hide the page tree',
-      densityComfort: 'Comfortable',
-      densityCompact: 'Compact',
       impactUpstream: 'upstream',
       impactDownstream: 'downstream',
       graphLocate: 'Find a module',
@@ -359,31 +342,25 @@ window.__ModuleLoader__.load({
       filesUnit: 'files',
       locUnit: 'loc',
       graphLoadingLabel: 'Building the graph…',
-      graphZoom: 'Zoom',
       selectNodeTip: 'Click a node for details and impact',
       tabsWiki: 'Wiki',
       tabsCards: 'Cards',
-      tabsProjects: 'Projects',
       emptyTitle: 'No wiki yet',
       overviewEyebrow: 'REPOSITORY KNOWLEDGE',
       searchClear: 'Clear search',
       cardsOverview: 'Knowledge cards',
       cardSearch: 'Search knowledge cards',
       cardOpen: 'Open card',
-      parentKnowledge: 'Parent knowledge',
-      includedKnowledge: 'Included knowledge',
       lastUpdated: 'Last updated',
       projects: 'Projects',
       projectsTitle: 'Project Wiki overview',
       projectsHint: 'Click any workspace to open its repository code map',
+      projectsEmpty: 'No workspace found yet',
       generatedOk: 'Generated',
       generatedMissing: 'Not generated',
       generatedRunning: 'Generating',
-      stateIdle: 'Idle',
       stateLoading: 'Loading',
       stateReady: 'Ready',
-      stateEmpty: 'Empty',
-      stateError: 'Error',
     }
 
     /** Read a theme token, falling back to a neutral value. */
@@ -686,6 +663,9 @@ window.__ModuleLoader__.load({
   position: relative;
   z-index: 20;
 }
+/* Narrow windows hide the generate button in the header; the extra actions
+   move into this menu, so "regenerate everything" stays reachable. */
+.codemap-header-more { display: none; }
 .codemap-brand {
   display: inline-flex;
   align-items: center;
@@ -1049,6 +1029,7 @@ window.__ModuleLoader__.load({
   .codemap-tab { width: 30px; justify-content: center; }
   .codemap-brand-sub { max-width: 210px; }
   .codemap-generate { display: none; }
+  .codemap-header-more { display: inline-flex; }
 }
 .codemap-menu-btn { display: none; }
 .codemap-drawer-mask { display: none; }
@@ -1744,23 +1725,111 @@ window.__ModuleLoader__.load({
  * JSON request, error normalisation and abort helpers.
  * This file is concatenated into ../../client.js by scripts/build-client.mjs.
  */
+    /**
+     * 面板 UI 自身使用的语言（'zh' 或 'en'）。
+     *
+     * 宿主按界面语言绑定字典，每个字典用 `uiLocale` 键写明自己是什么语言，
+     * 因此 `t('uiLocale')` 就能回答「宿主现在用哪种语言」这个问题；宿主本身
+     * 不提供查询接口，所以浏览器语言只作为兜底。
+     */
+    let uiLocale = 'zh'
+
+    /** 记住 UI 语言，错误文案据此挑选中英文版本。 */
+    function setUiLocale(value) {
+      if (value === 'zh' || value === 'en') uiLocale = value
+    }
+
+    /** 当前使用的 UI 语言。 */
+    function currentUiLocale() {
+      return uiLocale
+    }
+
+    /**
+     * 判定面板 UI 的语言：先问字典，再问浏览器。
+     *
+     * @param {(key: string) => string} t 字典翻译函数
+     * @returns {'zh' | 'en'}
+     */
+    function resolveUiLocale(t) {
+      try {
+        const declared = t('uiLocale')
+        if (declared === 'zh' || declared === 'en') return declared
+      } catch {
+        // 翻译函数缺失或抛错时不能让面板崩掉，退回浏览器语言。
+      }
+      try {
+        const nav = typeof navigator === 'undefined' ? null : navigator
+        const raw = String((nav && (nav.language || nav.userLanguage)) || '')
+        return raw.trim().toLowerCase().startsWith('zh') ? 'zh' : 'en'
+      } catch {
+        return 'en'
+      }
+    }
+
+    /**
+     * 从服务端错误里挑出当前 UI 语言对应的文案。
+     *
+     * 服务端回答 `{ error: { code, message, hint, i18n: { zh: {…}, en: {…} } } }`：
+     * `message` / `hint` 仍中文默认值（向后兼容），`i18n` 里带各语言版本。
+     * 缺翻译时回退到默认值。
+     *
+     * @param {object | null} i18n 错误体里的 i18n 包
+     * @param {'message' | 'hint'} field 要取的字段
+     * @param {string} fallback 默认文案
+     */
+    function pickLocalizedText(i18n, field, fallback) {
+      const bundle = i18n && typeof i18n === 'object' ? i18n[uiLocale] : null
+      const value = bundle && typeof bundle === 'object' ? bundle[field] : null
+      const text = value == null ? '' : String(value)
+      return text.trim() === '' ? fallback : text
+    }
+
+    /**
+     * 取一条已归一化错误的当前语言文案。
+     *
+     * 归一化时已经挑过一次语言，这里只是给别处构造出来的错误状态兜底。
+     *
+     * @param {object | null} state 错误状态
+     * @param {'message' | 'hint'} field 要取的字段
+     */
+    function errorText(state, field) {
+      if (!state || typeof state !== 'object') return ''
+      const bundle = state.i18n && typeof state.i18n === 'object' ? state.i18n[uiLocale] : null
+      const value = bundle && typeof bundle === 'object' ? bundle[field] : null
+      const text = value == null ? '' : String(value)
+      if (text.trim() !== '') return text
+      return String(state[field] == null ? '' : state[field])
+    }
+
     function normalizeError(payload, status) {
       const fallbackCode = `HTTP_${status || 0}`
       const raw = payload && typeof payload === 'object' ? payload.error ?? payload : null
       if (raw && typeof raw === 'object') {
+        const i18n = raw.i18n && typeof raw.i18n === 'object' ? raw.i18n : null
+        // No translation for the current language: fall back to the default
+        // wording of the error body, then to the default wording of the
+        // response itself.
+        const defaultMessage = String(raw.message ?? raw.error ?? (payload && payload.message) ?? '')
+        const defaultHint = String(raw.hint ?? (payload && payload.hint) ?? '')
         return {
           code: String(raw.code ?? fallbackCode),
-          message: String(raw.message ?? raw.error ?? ''),
-          hint: String(raw.hint ?? ''),
+          message: pickLocalizedText(i18n, 'message', defaultMessage),
+          hint: pickLocalizedText(i18n, 'hint', defaultHint),
+          i18n,
         }
       }
       if (typeof raw === 'string' && raw.trim() !== '') {
-        return { code: fallbackCode, message: raw, hint: '' }
+        return { code: fallbackCode, message: raw, hint: '', i18n: null }
       }
       if (payload && typeof payload === 'object' && typeof payload.message === 'string') {
-        return { code: String(payload.code ?? fallbackCode), message: payload.message, hint: String(payload.hint ?? '') }
+        return {
+          code: String(payload.code ?? fallbackCode),
+          message: payload.message,
+          hint: String(payload.hint ?? ''),
+          i18n: null,
+        }
       }
-      return { code: fallbackCode, message: `HTTP ${status || 0}`, hint: '' }
+      return { code: fallbackCode, message: `HTTP ${status || 0}`, hint: '', i18n: null }
     }
 
     /** True when a failure is the abort of a superseded request. */
@@ -1792,6 +1861,7 @@ window.__ModuleLoader__.load({
           code: 'NETWORK',
           message: String((cause && cause.message) || cause),
           hint: 'The host did not answer; check that the DSH host is running.',
+          i18n: null,
         }
         throw failure
       }
@@ -1814,6 +1884,7 @@ window.__ModuleLoader__.load({
           code: 'BAD_RESPONSE',
           message: String((cause && cause.message) || cause),
           hint: 'The host answered with a payload the panel cannot read.',
+          i18n: null,
         }
         throw failure
       }
@@ -1829,9 +1900,63 @@ window.__ModuleLoader__.load({
  * The CodeMap panel: state machine, views and interactions.
  * This file is concatenated into ../../client.js by scripts/build-client.mjs.
  */
+    /**
+     * The elements that can take the keyboard focus inside a dialog.
+     */
+    const FOCUSABLE_SELECTOR = [
+      'a[href]',
+      'button:not([disabled])',
+      'input:not([disabled])',
+      'select:not([disabled])',
+      'textarea:not([disabled])',
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(',')
+
+    /** The focusable elements inside a container, in document order. */
+    function focusableWithin(container) {
+      if (!container || typeof container.querySelectorAll !== 'function') return []
+      return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((node) => {
+        if (!node || node.getAttribute('aria-hidden') === 'true') return false
+        return node.offsetParent !== null || node.getClientRects().length > 0
+      })
+    }
+
+    /**
+     * Keep the keyboard focus inside a dialog: Tab cycles through the
+     * focusable elements and never escapes into the background.
+     */
+    function trapFocus(event, container) {
+      if (event.key !== 'Tab') return
+      const focusable = focusableWithin(container)
+      if (focusable.length === 0) {
+        event.preventDefault()
+        container.focus()
+        return
+      }
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      const active = document.activeElement
+      if (!active || !container.contains(active)) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first).focus()
+        return
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
     /** The central panel: a page tree on the left, the selected page on the right. */
     function CodeMapPanel(props) {
       const t = props.t
+      // The language of the panel UI itself (not the language the wiki is
+      // written in): the dictionary states its own language, the browser
+      // language is the fallback. Errors and hints use this language.
+      const uiLocale = resolveUiLocale(t)
       const [panel, setPanel] = useState(null)
       const [page, setPage] = useState(null)
       const [currentId, setCurrentId] = useState('')
@@ -1864,6 +1989,15 @@ window.__ModuleLoader__.load({
       const [sidebarOpen, setSidebarOpen] = useState(false)
       // The "more" menu (import entries) and the pending import confirmation.
       const [moreOpen, setMoreOpen] = useState(false)
+      // The narrow-screen header menu: small windows hide the generate button
+      // in the header, so the extra actions move into this menu.
+      const [headerMoreOpen, setHeaderMoreOpen] = useState(false)
+      // The request that failed last, so the retry button can replay exactly
+      // that action instead of only reloading the overview.
+      const [failedAction, setFailedAction] = useState(null)
+      // A failed search keeps the query and the results on screen; its error
+      // lives next to the search box instead of replacing the whole panel.
+      const [searchError, setSearchError] = useState(null)
       const [pendingImport, setPendingImport] = useState(null)
       // The citation source peek: `{ path, line }` while loading, then the
       // payload returned by `/api/codemap/source`.
@@ -1902,6 +2036,14 @@ window.__ModuleLoader__.load({
       const contentRef = useRef(null)
       const pollRef = useRef(null)
       const toastTimer = useRef(null)
+      // One-shot guards: a failing poll or freshness probe says it once.
+      const pollWarnedRef = useRef(false)
+      const freshnessWarnedRef = useRef(false)
+      // The dialog elements, so the focus can be moved into them.
+      const sourceDialogRef = useRef(null)
+      const importDialogRef = useRef(null)
+      // The narrow-screen header menu, so a click outside can close it.
+      const headerMoreRef = useRef(null)
 
       /** Toggle one sidebar section between expanded and collapsed. */
       const toggleSection = useCallback((id) => {
@@ -1952,15 +2094,23 @@ window.__ModuleLoader__.load({
           setPanel(data)
           writePanelCache(key, data)
           setError(null)
+          setFailedAction(null)
           return data
         } catch (cause) {
           if (isAbortError(cause)) return null
           setError(toErrorState(cause))
+          setFailedAction({ kind: 'load' })
           return null
         } finally {
           setLoading(false)
         }
       }, [effectiveLanguage, languageQuery, root, rootQuery])
+
+      // Tell the request layer which language the UI speaks before the first
+      // request can fail: the wording of an error depends on it.
+      useEffect(() => {
+        setUiLocale(uiLocale)
+      }, [uiLocale])
 
       useEffect(() => {
         void load()
@@ -1994,6 +2144,7 @@ window.__ModuleLoader__.load({
             setPage(data)
             setCurrentId(id)
             setError(null)
+            setFailedAction(null)
             setRecent(
               rememberPage({
                 id,
@@ -2005,6 +2156,7 @@ window.__ModuleLoader__.load({
           } catch (cause) {
             if (isAbortError(cause)) return null
             setError(toErrorState(cause))
+            setFailedAction({ kind: 'page', id })
             return null
           } finally {
             setOpening(false)
@@ -2034,10 +2186,15 @@ window.__ModuleLoader__.load({
             if (controller.signal.aborted) return null
             setHits(data)
             setError(null)
+            setSearchError(null)
+            setFailedAction(null)
             return data
           } catch (cause) {
             if (isAbortError(cause)) return null
-            setError(toErrorState(cause))
+            // A failed search keeps the query and the results: the error shows
+            // up next to the search box instead of replacing the whole panel.
+            setSearchError(toErrorState(cause))
+            setFailedAction({ kind: 'search', query: trimmed })
             return null
           } finally {
             if (searchAbort.current === controller) {
@@ -2100,6 +2257,7 @@ window.__ModuleLoader__.load({
           const targetLanguage = languageOverride || effectiveLanguage
           setBusy(true)
           setGen({ status: 'running', phase: 'scan', done: 0, total: 0, failed: 0, current: null, mode, language: targetLanguage })
+          pollWarnedRef.current = false
           const poll = setInterval(() => {
             void requestJson(`/api/codemap/progress?${languageQuery}${rootQuery}`)
               .then((data) => {
@@ -2107,6 +2265,10 @@ window.__ModuleLoader__.load({
               })
               .catch(() => {
                 // A failed poll keeps the optimistic card; the POST result decides.
+                // Say it once: a silently frozen progress card looks broken.
+                if (pollWarnedRef.current) return
+                pollWarnedRef.current = true
+                showToast(t('progressPollFailed'))
               })
           }, 400)
           pollRef.current = poll
@@ -2116,6 +2278,7 @@ window.__ModuleLoader__.load({
               body: { mode, language: targetLanguage, dry_run: false, root: root || undefined },
             })
             setError(null)
+            setFailedAction(null)
             if (targetLanguage !== effectiveLanguage) setLanguage(targetLanguage)
             clearPanelCache()
             await load()
@@ -2125,6 +2288,7 @@ window.__ModuleLoader__.load({
             // A cancelled run surfaces as a normal (failed) generation: the
             // journal recorded it and the previous wiki stays intact.
             setError(toErrorState(cause))
+            setFailedAction({ kind: 'generate', mode, language: targetLanguage })
           } finally {
             if (pollRef.current) {
               clearInterval(pollRef.current)
@@ -2139,7 +2303,7 @@ window.__ModuleLoader__.load({
             setGraphStale(false)
           }
         },
-        [busy, currentId, effectiveLanguage, languageQuery, load, openPage, root, rootQuery],
+        [busy, currentId, effectiveLanguage, languageQuery, load, openPage, root, rootQuery, showToast, t],
       )
       /** Cancel the active generation through the host. */
       const cancelGenerate = useCallback(async () => {
@@ -2149,9 +2313,11 @@ window.__ModuleLoader__.load({
             body: { root: root || undefined, language: effectiveLanguage },
           })
         } catch {
-          // The run may have finished between the click and the abort.
+          // The run may have finished between the click and the abort — say so
+          // instead of swallowing the failure silently.
+          showToast(t('cancelFailed'))
         }
-      }, [effectiveLanguage, root])
+      }, [effectiveLanguage, root, showToast, t])
 
       /** Export the wiki of the current repository and banner the result. */
       const exportWiki = useCallback(async () => {
@@ -2188,9 +2354,13 @@ window.__ModuleLoader__.load({
             setGraphStale(false)
             graphFetchedAtRef.current = Date.now()
             graphSignatureRef.current = data?.signature ?? null
+            setFailedAction(null)
             return data
           } catch (cause) {
-            if (!isAbortError(cause)) setError(toErrorState(cause))
+            if (!isAbortError(cause)) {
+              setError(toErrorState(cause))
+              setFailedAction({ kind: 'graph', level, module: moduleDir })
+            }
             return null
           } finally {
             setGraphLoading(false)
@@ -2198,6 +2368,27 @@ window.__ModuleLoader__.load({
         },
         [languageQuery, rootQuery],
       )
+
+      /**
+       * Replay the request that failed last, so the retry button really
+       * repeats the failed action instead of only reloading the overview.
+       */
+      const retryLastAction = useCallback(async () => {
+        const action = failedAction
+        if (!action) return void load()
+        if (action.kind === 'search') return void runSearch(action.query)
+        if (action.kind === 'page') return void openPage(action.id)
+        if (action.kind === 'graph') return void fetchGraph(action.level, action.module)
+        if (action.kind === 'generate') return void generate(action.mode, action.language)
+        return void load()
+      }, [failedAction, fetchGraph, generate, load, openPage, runSearch])
+
+      /** Repeat the search that failed; the query on screen is the one to run. */
+      const retrySearch = useCallback(() => {
+        const action = failedAction
+        const value = action && action.kind === 'search' ? action.query : query
+        return runSearch(value)
+      }, [failedAction, query, runSearch])
 
       /** Select a graph node: modules also fetch their impact set. */
       const selectGraphNode = useCallback(
@@ -2265,17 +2456,54 @@ window.__ModuleLoader__.load({
 
       // Escape closes the source drawer and the import dialog.
       useEffect(() => {
-        if (!sourcePeek && !pendingImport && !helpOpen && !moreOpen) return
+        if (!sourcePeek && !pendingImport && !helpOpen && !moreOpen && !headerMoreOpen) return
         const onKey = (event) => {
           if (event.key !== 'Escape') return
           if (sourcePeek) closeSource()
           else if (pendingImport) setPendingImport(null)
           else if (helpOpen) setHelpOpen(false)
           else if (moreOpen) setMoreOpen(false)
+          else if (headerMoreOpen) setHeaderMoreOpen(false)
         }
         document.addEventListener('keydown', onKey)
         return () => document.removeEventListener('keydown', onKey)
-      }, [sourcePeek, pendingImport, helpOpen, moreOpen, closeSource])
+      }, [sourcePeek, pendingImport, helpOpen, moreOpen, headerMoreOpen, closeSource])
+
+      // A click outside the narrow-screen header menu closes it.
+      useEffect(() => {
+        if (!headerMoreOpen) return undefined
+        const onPointerDown = (event) => {
+          const node = headerMoreRef.current
+          if (node && !node.contains(event.target)) setHeaderMoreOpen(false)
+        }
+        document.addEventListener('pointerdown', onPointerDown, true)
+        return () => document.removeEventListener('pointerdown', onPointerDown, true)
+      }, [headerMoreOpen])
+
+      /**
+       * Dialog focus management: the focus moves inside when a dialog opens,
+       * Tab cycles inside it, and it returns to the opener when it closes.
+       */
+      useEffect(() => {
+        const container = pendingImport
+          ? importDialogRef.current
+          : sourcePeek
+            ? sourceDialogRef.current
+            : null
+        if (!container) return undefined
+        const opener = document.activeElement
+        const focusable = focusableWithin(container)
+        ;(focusable[0] || container).focus()
+        const onKeyDown = (event) => trapFocus(event, container)
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          document.removeEventListener('keydown', onKeyDown, true)
+          // The focus goes back to the element that opened the dialog.
+          if (opener && typeof opener.focus === 'function' && document.contains(opener)) {
+            opener.focus()
+          }
+        }
+      }, [pendingImport, sourcePeek])
 
       /** Import a wiki produced elsewhere, after an explicit confirmation. */
       const runImport = useCallback(
@@ -2317,6 +2545,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (mode !== 'graph' || !graphData) return
         let cancelled = false
+        freshnessWarnedRef.current = false
         const check = async () => {
           if (cancelled) return
           const started = Date.now()
@@ -2329,7 +2558,11 @@ window.__ModuleLoader__.load({
               setGraphStale(true)
             }
           } catch {
-            // A failed freshness probe keeps the last known state.
+            // A failed freshness probe keeps the last known state — but it says
+            // so once, otherwise a dead host looks like a fresh graph.
+            if (freshnessWarnedRef.current) return
+            freshnessWarnedRef.current = true
+            showToast(t('freshnessCheckFailed'))
           }
         }
         void check()
@@ -2338,7 +2571,7 @@ window.__ModuleLoader__.load({
           cancelled = true
           clearInterval(timer)
         }
-      }, [mode, graphData, rootQuery])
+      }, [mode, graphData, rootQuery, showToast, t])
 
       // Wheel zoom anchored at the cursor. A native non-passive listener is
       // required: React registers wheel handlers passively, and a zooming
@@ -2455,9 +2688,13 @@ window.__ModuleLoader__.load({
           h('span', { className: 'codemap-tab-label' }, label),
         )
 
+      // While a dialog or the source drawer is open, the background leaves the
+      // accessibility tree: the focus must stay inside the dialog.
+      const backgroundHidden = Boolean(pendingImport || sourcePeek)
+
       const header = h(
         'header',
-        { className: 'codemap-header' },
+        { className: 'codemap-header', 'aria-hidden': backgroundHidden ? 'true' : undefined },
         h(
           'button',
           {
@@ -2687,11 +2924,132 @@ window.__ModuleLoader__.load({
             busy ? t('generating') : t('generate'),
           ),
         ),
+        // Narrow windows hide the generate button above, so the extra actions
+        // move into this menu: "regenerate everything" stays reachable.
+        h(
+          'div',
+          {
+            className: 'codemap-header-more',
+            ref: headerMoreRef,
+            style: { position: 'relative', flex: '0 0 auto' },
+          },
+          h(
+            Button,
+            {
+              icon: true,
+              onClick: () => setHeaderMoreOpen((open) => !open),
+              disabled: busy,
+              title: t('moreActions'),
+              active: headerMoreOpen,
+            },
+            h(Glyph, { name: 'more', size: 14 }),
+          ),
+          headerMoreOpen
+            ? h(
+                'div',
+                {
+                  role: 'menu',
+                  'aria-label': t('moreActions'),
+                  style: {
+                    position: 'absolute',
+                    right: 0,
+                    top: 'calc(100% + 6px)',
+                    zIndex: 30,
+                    minWidth: '212px',
+                    padding: '5px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--rw-line)',
+                    background: hostSurface('rgba(30,30,30,0.98)'),
+                    boxShadow: 'var(--rw-shadow)',
+                  },
+                },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'codemap-row',
+                    onClick: () => {
+                      setHeaderMoreOpen(false)
+                      void generate('full')
+                    },
+                    style: {
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '7px 9px',
+                      border: 'none',
+                      borderRadius: '8px',
+                      background: 'transparent',
+                      color: 'var(--rw-fg-2)',
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                    },
+                  },
+                  t('regenerateAll'),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'codemap-row',
+                    onClick: () => {
+                      setHeaderMoreOpen(false)
+                      setPendingImport('qoder')
+                    },
+                    style: {
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '7px 9px',
+                      border: 'none',
+                      borderRadius: '8px',
+                      background: 'transparent',
+                      color: 'var(--rw-fg-2)',
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                    },
+                  },
+                  t('importQoder'),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'codemap-row',
+                    onClick: () => {
+                      setHeaderMoreOpen(false)
+                      setPendingImport('dsh')
+                    },
+                    style: {
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '7px 9px',
+                      border: 'none',
+                      borderRadius: '8px',
+                      background: 'transparent',
+                      color: 'var(--rw-fg-2)',
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                    },
+                  },
+                  t('importDsh'),
+                ),
+              )
+            : null,
+        ),
       )
 
       const sidebar = h(
         'aside',
-        { className: `codemap-sidebar${sidebarOpen ? ' is-open' : ''}`, 'aria-label': t('allPages') },
+        {
+          className: `codemap-sidebar${sidebarOpen ? ' is-open' : ''}`,
+          'aria-label': t('allPages'),
+          'aria-hidden': backgroundHidden ? 'true' : undefined,
+        },
         h(
           'div',
           { className: 'codemap-search' },
@@ -2870,6 +3228,28 @@ window.__ModuleLoader__.load({
               t('searching'),
             )
           : null,
+        // A failed search keeps the query and the results on screen; the error
+        // sits next to the search box and repeats the search when retried.
+        searchError
+          ? h(
+              'div',
+              {
+                className: 'codemap-error codemap-fade',
+                role: 'alert',
+                style: { marginBottom: '10px', padding: '9px 10px' },
+              },
+              h('div', { className: 'codemap-error-title' }, `${t('errorTitle')} · ${searchError.code || ''}`),
+              h('div', { className: 'codemap-error-body' }, errorText(searchError, 'message') || t('searchFailed')),
+              errorText(searchError, 'hint')
+                ? h('div', { className: 'codemap-error-hint' }, errorText(searchError, 'hint'))
+                : null,
+              h(
+                'div',
+                { style: { marginTop: '9px' } },
+                h(Button, { onClick: () => void retrySearch() }, `↻ ${t('retry')}`),
+              ),
+            )
+          : null,
         hits
           ? h(
               'div',
@@ -3030,6 +3410,15 @@ window.__ModuleLoader__.load({
                         ),
                       ),
                     ),
+                  )
+                : null,
+              // An empty section list would render nothing at all; say so
+              // instead of leaving a blank column.
+              panel && panel.sections && panel.sections.length === 0
+                ? h(
+                    'div',
+                    { style: { padding: '10px 4px', fontSize: '11.5px', lineHeight: 1.6, color: 'var(--rw-fg-3)' } },
+                    t('treeEmpty'),
                   )
                 : null,
               panel && panel.sections
@@ -3231,12 +3620,15 @@ window.__ModuleLoader__.load({
           h('span', { 'aria-hidden': 'true', style: { width: '8px', height: '8px', borderRadius: '50%', background: STATUS_TONE['needs-review'], display: 'inline-block' } }),
           `${t('errorTitle')} · ${error.code}`,
         ),
-        h('div', { className: 'codemap-error-body' }, error.message || t('failed')),
-        error.hint ? h('div', { className: 'codemap-error-hint' }, error.hint) : null,
+        h('div', { className: 'codemap-error-body' }, errorText(error, 'message') || t('failed')),
+        errorText(error, 'hint')
+          ? h('div', { className: 'codemap-error-hint' }, errorText(error, 'hint'))
+          : null,
         h(
           'div',
           { style: { marginTop: '14px' } },
-          h(Button, { onClick: () => void load() }, `↻ ${t('retry')}`),
+          // The retry repeats the request that failed, not just the overview.
+          h(Button, { onClick: () => void retryLastAction() }, `↻ ${t('retry')}`),
         ),
       )
 
@@ -3258,7 +3650,15 @@ window.__ModuleLoader__.load({
       /** The loading state: shimmering skeleton instead of a bare sentence. */
       const loadingView = h(
         'div',
-        { className: 'codemap-loading' },
+        {
+          className: 'codemap-loading',
+          // The skeletons are decorative; the live region tells a screen
+          // reader that the panel is loading.
+          role: 'status',
+          'aria-live': 'polite',
+          'aria-busy': 'true',
+        },
+        h('div', { className: 'codemap-eyebrow', style: { marginBottom: '10px' } }, t('loadingStatus')),
         h(Skeleton, { height: '26px', width: '38%', gap: '18px' }),
         h(Skeleton, { height: '12px', width: '90%' }),
         h(Skeleton, { height: '12px', width: '96%' }),
@@ -4261,6 +4661,14 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: { display: 'flex', flexWrap: 'wrap', gap: '10px' } },
+            // No project to show: say it instead of rendering an empty grid.
+            rows.length === 0
+              ? h(
+                  'div',
+                  { style: { flex: '1 1 100%', padding: '14px 2px', fontSize: '11.5px', lineHeight: 1.6, color: 'var(--rw-fg-3)' } },
+                  t('projectsEmpty'),
+                )
+              : null,
             rows.map((row) =>
               h(
                 'button',
@@ -4367,10 +4775,14 @@ window.__ModuleLoader__.load({
       } else if (page) {
         content = pageView()
       } else if (status === 'idle') {
+        // A styled empty state instead of a bare sentence: the reader sees
+        // that the panel is still preparing, not broken.
         content = h(
           'div',
-          { style: { padding: '20px', fontSize: '12px', color: token('--dsw-alias-label-tertiary', '#7d7d7d') } },
-          t('idle'),
+          { className: 'codemap-empty codemap-fade' },
+          h('div', { className: 'codemap-empty-mark' }, h(CodeMapPanelIcon, { size: 26 })),
+          h('div', { className: 'codemap-empty-title' }, t('idle')),
+          h('p', { className: 'codemap-empty-copy' }, t('idleHint')),
         )
       } else if (status === 'empty') {
         content = emptyView
@@ -4387,6 +4799,9 @@ window.__ModuleLoader__.load({
               role: 'dialog',
               'aria-modal': 'true',
               'aria-label': t('sourceTitle'),
+              // The dialog takes the focus while it is open.
+              ref: sourceDialogRef,
+              tabIndex: -1,
             },
             h(
               'div',
@@ -4448,6 +4863,9 @@ window.__ModuleLoader__.load({
                 role: 'dialog',
                 'aria-modal': 'true',
                 'aria-label': t('importTitle'),
+                // The dialog takes the focus while it is open.
+                ref: importDialogRef,
+                tabIndex: -1,
                 onClick: (event) => event.stopPropagation(),
               },
               h('h3', null, t('importTitle')),
@@ -4493,23 +4911,32 @@ window.__ModuleLoader__.load({
           h(
             'main',
             { className: 'codemap-main' },
-            languageMissing
-              ? h(
-                  'div',
-                  { className: 'codemap-banner', role: 'status' },
-                  h('span', null, `${t('langMissing')}（${t('langMissingHint')} ${availableLanguages.join('、')}）`),
-                  h(
-                    Button,
-                    {
-                      onClick: () => void generate('full', effectiveLanguage),
-                      disabled: busy,
-                      primary: true,
-                    },
-                    busy ? t('generating') : t('generateLang'),
-                  ),
-                )
-              : null,
-            content,
+            h(
+              'div',
+              {
+                // The source drawer lives inside this column; the content
+                // behind it leaves the accessibility tree while it is open.
+                'aria-hidden': sourcePeek ? 'true' : undefined,
+                style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 },
+              },
+              languageMissing
+                ? h(
+                    'div',
+                    { className: 'codemap-banner', role: 'status' },
+                    h('span', null, `${t('langMissing')}（${t('langMissingHint')} ${availableLanguages.join('、')}）`),
+                    h(
+                      Button,
+                      {
+                        onClick: () => void generate('full', effectiveLanguage),
+                        disabled: busy,
+                        primary: true,
+                      },
+                      busy ? t('generating') : t('generateLang'),
+                    ),
+                  )
+                : null,
+              content,
+            ),
             sourceDrawer,
           ),
         ),
@@ -4532,6 +4959,7 @@ window.__ModuleLoader__.load({
             className: 'codemap-btn is-icon',
             title: t('helpTip'),
             'aria-label': t('helpTip'),
+            'aria-hidden': backgroundHidden ? 'true' : undefined,
             onClick: () => setHelpOpen((open) => !open),
             style: {
               position: 'absolute',
@@ -4549,6 +4977,7 @@ window.__ModuleLoader__.load({
               'div',
               {
                 className: 'codemap-fade codemap-help',
+                'aria-hidden': backgroundHidden ? 'true' : undefined,
                 style: { background: hostSurface() },
               },
               h(
@@ -4560,6 +4989,10 @@ window.__ModuleLoader__.load({
                   {
                     type: 'button',
                     className: 'codemap-help-close',
+                    // The close button gets an accessible name: a bare ✕ is
+                    // read out as nothing at all.
+                    title: t('close'),
+                    'aria-label': t('close'),
                     onClick: () => setHelpOpen(false),
                   },
                   '✕',

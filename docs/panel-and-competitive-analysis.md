@@ -15,8 +15,8 @@
 |---|---|---|
 | 入口在哪里？ | 左侧栏底部图标列表（`sidebar.panellist`，id=`codemap`，order=50），点击后中央区域切换到 `main` 槽位的 `codemap` 面板 | `./client.js` 注册代码；宿主回执 `registered.panel=true` |
 | 数据怎么到浏览器？ | 11 条精确 Fetch 数据路由：`panel/page/search/generate/progress/abort/export/import/source/graph/impact` + 降级页 `app`，全部由 `ctx.codeMap` 提供服务 | 回执 `registered.routes` 实测 12 条（含 app）；e2e 路由断言 |
-| 插件还能被模型用吗？ | 能。面板只是第 4 个入口，`wiki_search`/`wiki_read`/`wiki_generate` + `/wiki` + `codemap:policy` 全部保留 | 回执 `registered.tools/command/promptSection` |
-| 真机验证到哪一步？ | **端到端已闭环**：宿主侧生成 8 页 / 引用 122/122；`client {composed:true, served:true, bytes:42456}`；5 条路由逐条实测；并发两次生成一成一拒（409 conflict）；Playwright 真机点开侧栏「代码地图」，面板与正文全部渲染 | 见 §6 与交付报告 §9.5 |
+| 插件还能被模型用吗？ | 能。面板只是第 4 个入口，`codemap_search`/`codemap_read`/`codemap_generate` + `/codemap` + `codemap:policy` 全部保留 | 回执 `registered.tools/command/promptSection` |
+| 真机验证到哪一步？ | **端到端已闭环**：宿主侧生成 8 页 / 引用 122/122；`client {composed:true, served:true, bytes:42456}`；v0.11 真机时 5 条路由逐条实测；并发两次生成一成一拒（409 conflict）；Playwright 真机点开侧栏「代码地图」，面板与正文全部渲染 | 见 §6 与交付报告 §9.5 |
 | 和同类产品比如何？ | 生成成本与可验证性是强项（0 模型调用、122/122 引用可反查）；产物质量、交互深度、协作共享是弱项 | 见 §4 |
 | 最该改的 3 件事？ | ① 页面正文引入模型写作（当前是模板拼装，所以查「侧栏」查不到内容）；② 面板首屏缓存 + 骨架屏；③ 把 client bundle 的「需重启」写进安装提示并加版本探测 | 见 §5 |
 
@@ -34,8 +34,8 @@ flowchart TB
     RT["精确 Fetch 路由<br/>/api/codemap/*"]
     SVC["ctx.codeMap<br/>10 个方法"]
     FS[".dsh/codemap/ 产物"]
-    TOOLS["wiki_search / wiki_read / wiki_generate"]
-    CMD["/wiki 命令"]
+    TOOLS["codemap_search / codemap_read / codemap_generate"]
+    CMD["/codemap 命令"]
     PROMPT["codemap:policy"]
     RT --> SVC --> FS
     TOOLS --> SVC
@@ -76,7 +76,7 @@ flowchart TB
 | 增量更新 | 面板右上「增量更新」 | `POST /api/codemap/generate {mode:'update'}`，跳过的页面保持时间戳 | 面板整体 |
 | 状态判读 | 页面标题旁的徽标 | `fresh` 绿 / `needs-review` 黄 / `stale` 灰 / `draft` 蓝，数据来自元数据 | 左树 + 标题 |
 
-**设计约束**：面板只读，所有写操作（生成/更新）都走服务方法，与模型调用 `wiki_generate` 是同一条代码路径——符合「一个操作只实现一次，工具 / 命令 / UI 三处复用」的规范要求。
+**设计约束**：面板只读，所有写操作（生成/更新）都走服务方法，与模型调用 `codemap_generate` 是同一条代码路径——符合「一个操作只实现一次，工具 / 命令 / UI 三处复用」的规范要求。
 
 ---
 
@@ -125,13 +125,13 @@ flowchart TB
 | 能力 | RepoWiki（本插件） | Qoder CodeMap | Google Code Wiki / DeepWiki | 宿主同类面板插件 |
 |---|---|---|---|---|
 | 产物形态 | 仓库内 `.dsh/codemap/**` 纯 Markdown + JSON | `.qoder/codemap`，随 Git 共享（B） | 托管站点（A/B） | 无产物（管理 UI） |
-| 结构规划 | `wiki_plan.yaml` 可手改、可校验 | 自动规划，不可外部干预（C） | 自动（C） | — |
+| 结构规划 | `codemap_plan.yaml` 可手改、可校验 | 自动规划，不可外部干预（C） | 自动（C） | — |
 | 引用可验证 | ✅ 每条结论带 `path:line`，自校验 122/122 | 部分带行号（C） | 部分带文件链接（B） | — |
 | 增量更新 | ✅ 输入哈希跳过未变页（实测 `written=0/skipped=8`） | ✅ Git diff 驱动（B） | 增量索引（C） | — |
-| 模型工具消费 | ✅ 3 个工具 + `/wiki` + 提示词段 | 仅 IDE 内 Chat（B） | 网页问答（B） | — |
+| 模型工具消费 | ✅ 4 个工具 + `/codemap` + 提示词段 | 仅 IDE 内 Chat（B） | 网页问答（B） | — |
 | 侧栏面板 | ✅ 本次新增 | 侧栏页签（B） | 网页 | ✅ 图标 + 主面板 |
 | 知识卡 | ✅ 每仓库 1 张自动生成 | ✅ 多张（B） | 部分 | — |
-| 多语言 | 中/英页面目录（当前只跑 zh） | 中/英（B） | 英为主（B） | 全量 i18n |
+| 多语言 | 页面目录中/英双语；v0.13 起面板错误提示也随 UI 语言双语渲染 | 中/英（B） | 英为主（B） | 全量 i18n |
 | 协作/共享 | 靠 Git 提交产物（无服务端） | Git 共享 | 云端共享链接 | 无需 |
 | 生成成本 | **0 模型调用、0 token**（确定性） | LLM 生成（B） | LLM 生成（B） | — |
 
@@ -142,8 +142,8 @@ flowchart TB
 | 维度 | RepoWiki | 同类产品 | 差距 |
 |---|---|---|---|
 | 安装 | 一条 `install_bundle`（本地路径，零依赖，无构建） | IDE 内置开箱即用（B） | IDE 类胜在零安装 |
-| 首次生成 | 需要显式触发（工具 / `/wiki` / 面板按钮） | 打开仓库自动生成（B） | 本插件缺「自动」 |
-| 面板首屏 | 每次进入重新拉取，无缓存 | 本地缓存 + 骨架屏（C） | 有差距 |
+| 首次生成 | 需要显式触发（工具 / `/codemap` / 面板按钮） | 打开仓库自动生成（B） | 本插件缺「自动」 |
+| 面板首屏 | v0.12 起按 `generatedAt + source_hash` 做 SWR 缓存（内存 + sessionStorage），二次进入秒开 | 本地缓存 + 骨架屏（C） | 差距已很小 |
 | 术语一致性 | 工具/命令/面板三套术语需对齐 | 单一 UI | 已对齐（见 §5 改进） |
 
 ### 4.3 性能
@@ -172,39 +172,41 @@ flowchart TB
 |---|---|---|
 | 视觉一致性 | 用 `--dsw-alias-*` 变量与宿主明暗主题一致；图标自绘 | 自绘控件细节不如组件库 |
 | 导航 | 左树 + 搜索 + 分节，层级清晰 | 缺面包屑、缺页面内锚点目录 |
-| 反馈 | 有状态徽标与统计 chips；无加载骨架、无错误浮层 | 需要补齐 |
-| 可访问性 | `label` 同时提供可见文字/无障碍名/tooltip | 面板内部按钮缺 `aria-label` 全量覆盖 |
+| 反馈 | v0.12 起有加载骨架与错误卡片；v0.13 起静默失败会弹 Toast，重试只重放失败的那次请求 | 需要补齐加载态之外的进度反馈 |
+| 可访问性 | `label` 同时提供可见文字/无障碍名/tooltip；v0.13 补齐对话框焦点陷阱与 `aria-modal`、加载态 `aria-live`、关闭按钮 `aria-label` | 列表框与菜单仍缺完整键盘模型 |
 | 可操作性 | 只读 + 两个生成按钮 | 缺「人工编辑”“对比 diff”“导出分享」 |
 
 ---
 
 ## 5. 可改进之处与建议（按优先级）
 
-### P0（影响可用性，建议下一轮就做）
+> 状态标记：✅ 已交付（版本）｜🟡 部分交付｜⬜ 未开始。本文随每轮迭代更新，未标记项即下一轮候选。
 
-1. **正文引入模型写作（分层）**
-   现状：页面正文由模板拼装，所以搜「侧栏」「面板」这类**新功能词**在 Wiki 里查不到（实测 `wiki_search("面板 侧栏")` 返回 0 命中，而页面本身确实新增了 `routes.js`/`panel.js`）。
+### P0（影响可用性）
+
+1. **正文引入模型写作（分层）** — ⬜ 未做（**主动不采纳**：与「零模型调用、结果可复算」的产品承诺冲突，除非另开可选开关）
+   现状：页面正文由模板拼装，所以搜「侧栏」「面板」这类**新功能词**在 Wiki 里查不到（实测 `codemap_search("面板 侧栏")` 返回 0 命中，而页面本身确实新增了 `routes.js`/`panel.js`）。
    做法：保留现有确定性 EvidencePack（引用仍可校验），只让模型基于 EvidencePack 生成「关键结论 / 实现细节」两节的**叙述句**；把生成结果缓存到页面 `source_hash` 命中则复用，未命中才调模型。这样既提升表达力，又不破坏可验证性与增量优势。
 
-2. **面板首屏缓存 + 骨架屏 + 错误态**
+2. **面板首屏缓存 + 骨架屏 + 错误态** — ✅ v0.12 已交付（SWR 缓存 + 骨架屏 + 可重试错误卡片），v0.13 补齐重试作用域与静默失败的 Toast
    现状：每次进面板都重新 `GET /api/codemap/panel`，慢仓库会有空白期。
    做法：客户端按 `generatedAt + source_hash` 做内存缓存与 `sessionStorage` 兜底；加载中渲染骨架；非 200 显示可重试的错误卡片。
 
-3. **把「客户端需重启」变成显式提示**
+3. **把「客户端需重启」变成显式提示** — 🟡 v0.13 部分交付（`/codemap doctor` 能查出 `client.js` 陈旧与三源版本不一致；宿主侧主动弹提示仍待做）
    现状：`dsh.client` 进入启动图依赖进程启动时的包元数据缓存（`dsh-client-modules` 的 `pkgMeta` 无失效机制），已装插件**新增**客户端半成品后必须重启 Harness 才会出现图标。
    做法：安装/升级后由宿主侧检测 `dsh.client` 与 `registered.panel` 是否一致，不一致时在面板/插件列表里提示「需重启以加载界面」；文档同步（本文 §5 与交付报告已记录）。
 
 ### P1（体验与深度）
 
-4. **引用可点击跳转**：把正文里的 `path:start-end` 渲染成链接，点击用宿主的文件打开能力（`fs` + 工作区）定位到行——这是「Wiki 作为代码地图」的关键一步。
-5. **页面内目录与锚点**：右区加浮动 TOC，长页面可跳节。
-6. **人工编辑保护的可视化**：`needs-review` 状态目前只有徽标，应给出「哪些结论因代码变更失效」的 diff 视图。
-7. **折叠态徽标**：侧栏图标上叠加 `needs-review` 计数（`sidebar.toggle.badge` 同款模式）。
-8. **多语言切换**：页面目录已支持 `content/<lang>`，面板缺语言开关。
+4. **引用可点击跳转**：✅ v0.12 已交付（正文引用跳转 `/api/codemap/source`），待补：打开宿主编辑器而非只读抽屉。
+5. **页面内目录与锚点**：⬜ 未做，右区加浮动 TOC，长页面可跳节。
+6. **人工编辑保护的可视化**：`needs-review` 状态目前只有徽标，应给出「哪些结论因代码变更失效」的 diff 视图。⬜ 未做。
+7. **折叠态徽标**：侧栏图标上叠加 `needs-review` 计数（`sidebar.toggle.badge` 同款模式）。⬜ 未做。
+8. **多语言切换**：页面目录已支持 `content/<lang>`，面板缺语言开关。⬜ 未做（v0.13 只把错误提示做成了双语）。
 
 ### P2（生态与协作）
 
-9. **工具卡片**：把 `wiki_generate` 的调用结果渲染成专用卡片（`tool.call.toolview` keyed slot），而不是纯文本 + JSON 块。
+9. **工具卡片**：把 `codemap_generate` 的调用结果渲染成专用卡片（`tool.call.toolview` keyed slot），而不是纯文本 + JSON 块。
 10. **导出与分享**：`exportWiki('qoder')` 已有，面板缺入口；再加静态站点导出（HTML）。
 11. **与同类产品互操作**：读取 `.qoder/codemap` 做双向合并（设计文档 §5.13 的 P2 项）。
 12. **CI 门禁**：把「引用有效率 ≥ 95%」做成可被 CI 调用的命令。

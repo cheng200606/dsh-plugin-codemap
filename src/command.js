@@ -5,8 +5,9 @@
  * implemented once in `CodeMapService` and the command only formats the
  * result for the transcript.
  */
+import { doctorReport, doctorReportText } from './doctor.js'
 
-const SUBCOMMANDS = ['status', 'plan', 'generate', 'update', 'export', 'import', 'help']
+const SUBCOMMANDS = ['status', 'plan', 'generate', 'update', 'export', 'import', 'doctor', 'help']
 
 /**
  * Register the `/codemap` command on the commands registry.
@@ -21,8 +22,8 @@ export function registerCommand(ctx, service) {
 
   const dispose = commands.register({
     name: 'codemap',
-    description: 'Repository code map: status, plan, generate, update, export or import source-grounded pages.',
-    input: { hint: '<status|plan|generate|update|export|import> [language]' },
+    description: 'Repository code map: status, plan, generate, update, export, import or doctor the source-grounded pages.',
+    input: { hint: '<status|plan|generate|update|export|import|doctor> [language]' },
     async handler(invocation) {
       const { agent, rawInput, signal } = invocation
       service.setActiveSession(agent?.id ?? null)
@@ -53,6 +54,11 @@ export function registerCommand(ctx, service) {
             return { kind: 'success', text: await exportText(service, root, argument) }
           case 'import':
             return { kind: 'success', text: await importText(service, root, argument) }
+          case 'doctor': {
+            // 自检是只读的：报告里没有 error 才算通过。
+            const report = await doctorReport(service, root)
+            return { kind: report.kind, text: await doctorText(service, root, report) }
+          }
           default:
             return { kind: 'error', text: `未知子命令 "${subcommand}"` }
         }
@@ -73,6 +79,7 @@ function helpText() {
     '- `/codemap update [language]` — 增量刷新变化的页面',
     '- `/codemap export [dsh|qoder]` — 导出 Wiki（qoder 写入 .qoder/codemap）',
     '- `/codemap import [dsh|qoder]` — 从导出目录导入 Wiki',
+    '- `/codemap doctor` — 自检安装状态（版本、生成物、信任边界、注册项、配置）',
   ].join('\n')
 }
 
@@ -105,6 +112,23 @@ async function statusText(service, root) {
   if (client.webUrl) lines.push(`Web 地址：${client.webUrl}`)
   if (!status.exists) lines.push('提示：还没有生成过 Wiki，运行 `/codemap generate` 开始。')
   return lines.join('\n')
+}
+
+/**
+ * 渲染 `/codemap doctor` 的自检报告。
+ *
+ * 自检本身在 `src/doctor.js` 里实现（只读，不生成、不写文件）；这里只负责
+ * 把结构化报告变成一段可读的中文文本。报告已经算好时可以直接传进来，避免
+ * 重复计算。
+ *
+ * @param {object} service - the repository code-map service.
+ * @param {string} root - the repository root.
+ * @param {object} [report] - 已经算好的报告。
+ * @returns {Promise<string>}
+ */
+async function doctorText(service, root, report) {
+  const result = report ?? (await doctorReport(service, root))
+  return doctorReportText(result)
 }
 
 async function planText(service, root, options) {

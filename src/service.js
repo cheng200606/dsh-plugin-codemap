@@ -50,6 +50,7 @@ import {
   SCHEMA_VERSION,
 } from './store.js'
 import { hashText, nowIso, toPosix, uniq } from './util.js'
+import { bilingualError } from './errors.js'
 
 const DEFAULT_LANGUAGE = 'zh'
 
@@ -1750,7 +1751,26 @@ export class CodeMapService {
     const id = String(pageId ?? '').trim()
     if (!id) throw new Error('page_id 不能为空')
     const meta = await loadMetadata(this.fs, repository, this.config.outputDir)
-    if (!meta) throw new Error('该仓库还没有生成 Wiki，请先运行 `/codemap generate`。')
+    if (!meta) {
+      // The model reads this message, so it names the tool it can actually
+      // call — a slash command would be advice the model cannot follow.
+      throw bilingualError(
+        'This repository has no code map yet. Call codemap_generate to build it, then call codemap_read with a page id.',
+        {
+          code: 'not_found',
+          hint: 'Call codemap_generate first; it needs no arguments and writes the pages under the repository.',
+          zh: {
+            message: '该仓库还没有生成代码地图。请先调用 codemap_generate 生成，再用 codemap_read 读取页面。',
+            hint: '先调用 codemap_generate 生成代码地图，再调用 codemap_read 读取页面。',
+          },
+          en: {
+            message:
+              'This repository has no code map yet. Call codemap_generate to build it, then call codemap_read with a page id.',
+            hint: 'Call codemap_generate first; it needs no arguments and writes the pages under the repository.',
+          },
+        },
+      )
+    }
     const language = options.language || this.config.defaultLanguage
     const pages = meta.pages ?? []
     const page = pages.find((candidate) => candidate.id === id)
@@ -1787,7 +1807,20 @@ export class CodeMapService {
       artefacts.set(`card:${card.id}`, { title: card.title ?? card.id, path: card.path })
     }
     const artefact = artefacts.get(id)
-    if (!artefact) throw new Error(`未找到 Wiki 页面：${id}`)
+    if (!artefact) {
+      throw bilingualError(`No code map page matches the id "${id}".`, {
+        code: 'not_found',
+        hint: 'Call codemap_search to list the page ids, or codemap_status to see every page of the current code map.',
+        zh: {
+          message: `未找到 id 为「${id}」的代码地图页面。`,
+          hint: '先用 codemap_search 查找页面 id，或用 codemap_status 查看当前代码地图的全部页面。',
+        },
+        en: {
+          message: `No code map page matches the id "${id}".`,
+          hint: 'Call codemap_search to list the page ids, or codemap_status to see every page of the current code map.',
+        },
+      })
+    }
     const file = await this.readPageByPath(repository, artefact.path)
     if (!file) throw new Error(`Wiki 文件缺失：${artefact.path}`)
     return {
@@ -2073,9 +2106,18 @@ function isInside(parent, child) {
 /** The error raised when a Web request names an untrusted root. */
 function trustError(path, roots) {
   const allowed = roots.slice(0, 4).join('、') || '（无）'
-  const error = new Error(`仓库根目录不在信任范围内：${path}`)
-  error.code = 'forbidden'
-  error.hint = `面板只能访问已注册的工作区。请先把该目录添加为工作区，或在其中执行 /wiki。当前可用：${allowed}`
+  const error = bilingualError(`The repository root is outside the trusted workspace roots: ${path}`, {
+    code: 'forbidden',
+    hint: `The panel can only read a registered workspace. Add this directory as a workspace, or run /codemap generate inside it. Currently available: ${allowed}`,
+    zh: {
+      message: `仓库根目录不在信任范围内：${path}`,
+      hint: `面板只能访问已注册的工作区。请先把该目录添加为工作区，或在其中执行 /codemap generate。当前可用：${allowed}`,
+    },
+    en: {
+      message: `The repository root is outside the trusted workspace roots: ${path}`,
+      hint: `The panel can only read a registered workspace. Add this directory as a workspace, or run /codemap generate inside it. Currently available: ${allowed}`,
+    },
+  })
   return error
 }
 

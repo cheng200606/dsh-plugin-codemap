@@ -63,6 +63,9 @@
   position: relative;
   z-index: 20;
 }
+/* Narrow windows hide the generate button in the header; the extra actions
+   move into this menu, so "regenerate everything" stays reachable. */
+.codemap-header-more { display: none; }
 .codemap-brand {
   display: inline-flex;
   align-items: center;
@@ -426,6 +429,7 @@
   .codemap-tab { width: 30px; justify-content: center; }
   .codemap-brand-sub { max-width: 210px; }
   .codemap-generate { display: none; }
+  .codemap-header-more { display: inline-flex; }
 }
 .codemap-menu-btn { display: none; }
 .codemap-drawer-mask { display: none; }

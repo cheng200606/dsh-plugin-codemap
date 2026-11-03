@@ -1,6 +1,37 @@
 # Changelog
 
-本文件记录值得用户注意的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [SemVer](https://semver.org/)。
+本文件记录值得用户注意的变更。格式参考 [Keep a Changelog](https://keepchangelog.com/)，版本号遵循 [SemVer](https://semver.org/)。
+
+## [0.13.0] — 2026-11-04
+
+**主题：可推广性收口** —— 把「文档说的」和「代码做的」变成机器可校验的事实，让别人 clone 下来就能自己验证。本轮不发新功能面，全部改动围绕**质量闸门、自诊断、事实一致性与面板可用性**。评分口径见 [质量评分卡](docs/quality-scorecard.md)（总分 2.7 → 3.9 / 5）。
+
+### Added
+
+- **`/codemap doctor` 只读自检**：一条命令体检安装状态——版本三源一致（`package.json` / `src/version.js` / 浏览器端常量）、浏览器端产物是否陈旧、产物目录状态（新鲜/过期/待复核分列 + 引用有效率）、工作区信任、宿主注册计数（服务 1 / 工具 4 / 命令 1 / 提示词 1 / 路由 12）、配置面告警。`/codemap doctor` 子命令已加入命令帮助。
+- **质量闸门自动化**：新增 `.github/workflows/ci.yml`（push/PR 主干自动跑 `npm run check` + `npm run verify:package`）与 `.github/workflows/release.yml`（打 tag 后依次校验 → 发布 → 生成 Release，幂等：npm 上已存在该版本则跳过发布）。
+- **文档事实守卫** `scripts/check-docs.mjs`：三类检查——禁用旧标识（旧命令名 / 旧工具名 / 旧规划文件名 / 旧导出目录名 / 错误安装命令）、**实时事实**（测试条数、路由条数、工具数、命令子命令数、模块数、配置键数由源码实时计算后与文档比对）、版本串一致性（仓库版本 / 已发布版本 / tag / npm 包版本四种语境分别校验）。纳入 `npm run check` 与 `prepublishOnly`。
+- **`docs/quality-scorecard.md`**：五维（功能完整性 / 性能 / 稳定性 / 易用性 / 文档与安装体验）× 每维 4 条判据的 0–5 分评分卡，含 0–5 分锚点、门槛规则、复评流程与下一轮方向及评估依据。
+- **`docs/release-state.json`**：机器可读的发布状态（仓库版本 / npm 已发布版本 / 是否待发布），供守卫脚本与文档核对，避免出现「文档说已发布、npm 上还没有」。
+- **错误提示双语**：服务端错误体新增 `i18n` 字段（`zh` / `en` 各带 `message` 与 `hint`），顶层 `message`/`hint` 仍保持中文以兼容旧客户端；面板按界面语言渲染，模型侧拿到的是可直接执行的下一步（例：仓库还没有代码地图 → 调 `codemap_generate`）。
+
+### Changed
+
+- **模型侧不再被误导**：4 个模型工具的描述补齐「前置条件」与「何时不要用」；搜索零命中时明确指向 `codemap_generate` / `codemap_status`；提示词不再断言「本仓库一定有代码地图」，改为让模型先用 `codemap_status` 自行判断。
+- **配置面去虚构**：移除两个从未被读取的配置键（`concurrency`、`autoUpdate`）；修正 `panelFallbackPage` 的描述（它实际控制的是「是否注册独立降级页路由 `/api/codemap/app`」）；`cordis.patch.yml` 的可配置项从 8 个补齐到 12 个。旧配置行里的这两个键会被忽略，属兼容变更。
+- **面板可用性修复**：对话框补焦点管理（打开移焦、Tab 约束、关闭还原、背景 `aria-hidden`）；「重试」现在重放**真正失败的那个动作**而不是重新加载整页；搜索失败不再清空输入框与结果；页面树 / 项目网格 / 空闲态三处空白补上说明文案；加载态加 `role="status"` + `aria-live`；三处被静默吞掉的失败改为一次性提示；窄屏下「重新生成全部」移入「更多」菜单，不再被 CSS 悄悄隐藏。
+- **客户端文案同步**：面板帮助与错误提示中的旧命令名已更正为 `/codemap`；清掉 19 个从未被读取的界面文案键。
+- **浏览器端产物拼接规则收敛为单一事实源**：新增 `src/client-bundle.js`，`scripts/build-client.mjs` 与运行时自检共用同一份拼接逻辑（产物字节级不变）。
+
+### Fixed
+
+- **文档漂移 129 处清零**：此前文档与代码不一致（旧命令名、旧工具名、旧规划文件名、旧导出目录名、过时测试条数、过时路由条数、坏链接、过时安装命令、已建仓库仍标「待建」等）现已全部修正，并由 `npm run check:docs` 在每次变更时强制复核。
+- **安装路径纠正**：README 英文段的 `npm install -g dsh-plugin-codemap` 改为 DSH 实际安装方式 `dsh plugin add dsh-plugin-codemap`。
+
+### Known limitations
+
+- 本版本**尚未发布到 npm 与插件市场**（仓库版本 0.13.0 / npm latest 0.12.1），原因见 `docs/release-state.json`；市场索引在真正发布前保持不变。
+- 长列表暂无虚拟化（数百页时 DOM 节点线性增长）；`?async=1` 后台生成分支仍为预留位（宿主作业服务契约未取证）；降级页 `src/panel-page.js` 仍是单语页面。以上均已登记在质量评分卡 §4，留待下一轮。
 
 ## [0.12.2] — 2026-11-03
 

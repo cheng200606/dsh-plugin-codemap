@@ -1,0 +1,7 @@
+{
+  "repositoryVersion": "0.13.0",
+  "npmPublishedVersion": "0.12.1",
+  "npmPublishPending": true,
+  "note": "仓库版本 0.13.0 尚未发布到 npm：本次会话没有 npm 凭据（npm whoami → ENEEDAUTH）。在真正执行 npm publish 之前，README、发布清单与市场索引都必须如实写「npm 当前可安装版本为 0.12.1，0.13.0 待发布」。",
+  "checkedAt": "2026-11-04"
+}

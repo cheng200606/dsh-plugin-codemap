@@ -18,12 +18,17 @@ import { promises as fsp } from 'node:fs'
 import { dirname, join, resolve as resolvePath, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 
 import { apply, CodeMapService } from '../index.js'
 import { buildPagePayload, buildPanelPayload } from '../src/panel.js'
 import { parseMarkdownBlocks } from '../src/markdown.js'
 import { APP_ROUTE, PANEL_ROUTES, ABORT_ROUTE, EXPORT_ROUTE, IMPORT_ROUTE, PROGRESS_ROUTE, GRAPH_ROUTE, IMPACT_ROUTE, SOURCE_ROUTE } from '../src/routes.js'
+import { bilingualError, toErrorPayload } from '../src/errors.js'
+import { Config, DEFAULT_CONFIG } from '../src/config.js'
+import { doctorReport } from '../src/doctor.js'
+import { PLUGIN_VERSION } from '../src/version.js'
 
 /* ------------------------------------------------------------------ *
  * A minimal implementation of the harness `fs` provider               *
@@ -129,6 +134,11 @@ function createFakeCtx(workingDirectory) {
           const index = registry.tools.indexOf(definition)
           if (index >= 0) registry.tools.splice(index, 1)
         }
+      },
+      // The host resolves a tool by name (`ctx.tools.get(name)`); the runtime
+      // receipt uses it to record which tools really registered.
+      get(name) {
+        return registry.tools.find((tool) => tool.name === name)
       },
     },
     get(name) {
@@ -490,7 +500,7 @@ check('the wiki is addressable by its flat id, its sectioned id and its artefact
     assert.ok(card.markdown.length > 0, 'a knowledge card must be readable')
   }
 
-  await assert.rejects(() => service.read(root, 'does-not-exist'), /未找到 Wiki 页面/)
+  await assert.rejects(() => service.read(root, 'does-not-exist'), /No code map page matches the id/)
 })
 
 check('the landing page, the plan and the knowledge cards are searchable', async ({ service, root }) => {
@@ -1002,6 +1012,209 @@ check('progress, abort and export endpoints answer with real data', async ({ roo
   assert.equal(exportBody.target, 'qoder')
   assert.ok(Array.isArray(exportBody.files) && exportBody.files.length > 0, 'the export copies files')
   await fsp.access(join(root, '.qoder', 'codemap'))
+})
+
+/* ------------------------------------------------------------------ *
+ * The v0.13 acceptance checks                                        *
+ * ------------------------------------------------------------------ */
+
+check('the error payload carries a Chinese and an English rendering', async () => {
+  const payload = toErrorPayload(new Error('boom'), 'internal')
+  assert.equal(payload.code, 'internal')
+  assert.ok(payload.i18n.zh.message.length > 0, 'the Chinese message is never empty')
+  assert.ok(payload.i18n.zh.hint.length > 0, 'the Chinese hint is never empty')
+  assert.ok(payload.i18n.en.message.length > 0, 'the English message is never empty')
+  assert.ok(payload.i18n.en.hint.length > 0, 'the English hint is never empty')
+
+  const bilingual = toErrorPayload(
+    bilingualError('English message', {
+      code: 'not_found',
+      zh: { message: '中文消息', hint: '中文提示' },
+      en: { message: 'English message', hint: 'English hint' },
+    }),
+  )
+  assert.equal(bilingual.message, 'English message', 'the default message stays the one the model reads')
+  assert.equal(bilingual.i18n.zh.message, '中文消息')
+  assert.equal(bilingual.i18n.zh.hint, '中文提示')
+  assert.equal(bilingual.i18n.en.hint, 'English hint')
+})
+
+check('a route failure ships both languages to the panel', async ({ registry }) => {
+  const byPath = new Map(registry.routes.map((route) => [route.path, route]))
+
+  const missingId = await byPath.get(PANEL_ROUTES.page).fetch(new Request('http://127.0.0.1' + PANEL_ROUTES.page))
+  const missingBody = await missingId.json()
+  assert.ok(missingBody.error.i18n?.zh?.hint?.length > 0, 'the Chinese hint reaches the client')
+  assert.ok(missingBody.error.i18n?.en?.hint?.length > 0, 'the English hint reaches the client')
+
+  const unknownPage = await byPath
+    .get(PANEL_ROUTES.page)
+    .fetch(new Request(`http://127.0.0.1${PANEL_ROUTES.page}?id=does-not-exist`))
+  assert.equal(unknownPage.status, 404)
+  const unknownBody = await unknownPage.json()
+  assert.ok(unknownBody.error.i18n.en.hint.length > 0, 'the English hint of a missing page reaches the client')
+})
+
+check('reading a page without a code map tells the model what to call', async ({ service }) => {
+  const emptyRoot = await mkdtemp(join(tmpdir(), 'codemap-nowiki-'))
+  try {
+    let caught = null
+    try {
+      await service.read(emptyRoot, 'architecture')
+    } catch (error) {
+      caught = error
+    }
+    assert.ok(caught, 'reading without a code map must fail')
+    assert.equal(caught.code, 'not_found')
+    assert.ok(caught.message.includes('codemap_generate'), 'the error names the tool the model can call')
+    assert.ok(!caught.message.includes('/'), 'the error does not send the model to a slash command it cannot run')
+    assert.ok(caught.i18n?.zh?.message?.includes('codemap_generate'), 'the Chinese rendering names the same tool')
+    assert.ok(caught.i18n?.en?.hint?.length > 0, 'the English rendering explains the way out')
+  } finally {
+    await rm(emptyRoot, { recursive: true, force: true })
+  }
+})
+
+check('every model tool states its precondition and its way out', async ({ registry }) => {
+  const tools = registry.tools
+  assert.equal(tools.length, 4, 'four model tools must be registered')
+  for (const tool of tools) {
+    assert.ok(/Requires|Do not use/.test(tool.description), `${tool.name} must state when not to use it`)
+    assert.ok(tool.description.includes('codemap_'), `${tool.name} must point at its sibling tools`)
+  }
+  const search = tools.find((tool) => tool.name === 'codemap_search')
+  const rendered = search.output.render({}, { hits: [], total: 0 })[0].text
+  assert.ok(rendered.includes('codemap_generate'), 'an empty search explains how to build a code map')
+  assert.ok(rendered.includes('codemap_status'), 'an empty search explains how to check for a code map')
+})
+
+check('the prompt section does not promise a code map', async ({ registry }) => {
+  const text = registry.prompts[0].text
+  assert.ok(!text.includes('is available for this repository'), 'the prompt must not claim a code map exists')
+  assert.ok(text.includes('codemap_status'), 'the prompt points at the status tool')
+  assert.ok(text.includes('codemap_generate'), 'the prompt points at the generate tool')
+  assert.ok(text.length < 1200, 'the prompt section stays small (context economy)')
+})
+
+check('the configuration has no dead keys', async () => {
+  const keys = Object.keys(DEFAULT_CONFIG)
+  assert.equal(keys.length, 12, 'the configuration exposes twelve options')
+  assert.ok(!keys.includes('concurrency'), 'the reserved concurrency option is gone')
+  assert.ok(!keys.includes('autoUpdate'), 'the unread autoUpdate option is gone')
+  assert.equal(Config.dict.panelFallbackPage.meta.description.includes('/api/codemap/app'), true, 'the fallback page option describes what it really does')
+  assert.equal(Config.dict.outputDir.meta.default, '.dsh/codemap')
+})
+
+check('the panel payload labels its sections for the client', async ({ service, root }) => {
+  const payload = await buildPanelPayload(service, root)
+  assert.ok(payload.sections.length > 0, 'the panel payload lists the sections')
+  for (const section of payload.sections) {
+    assert.equal(typeof section.labelKey, 'string', 'every section carries a label key')
+    assert.equal(typeof section.label, 'string', 'every section carries a label')
+  }
+  const rootSections = payload.sections.filter((section) => section.id === '')
+  for (const section of payload.sections) {
+    assert.equal(typeof section.label, 'string', 'every section carries a label')
+    assert.equal(
+      section.labelKey,
+      section.id === '' ? 'root' : '',
+      'only the root section uses the translatable root label key',
+    )
+  }
+  assert.equal(rootSections.length <= 1, true, 'the root section exists at most once')
+})
+
+check('the documentation guard fails on a drifted fact and passes on a clean one', async () => {
+  const repoRoot = resolvePath(join(import.meta.dirname, '..'))
+  const guard = join(repoRoot, 'scripts', 'check-docs.mjs')
+  const fixture = await mkdtemp(join(tmpdir(), 'codemap-guard-'))
+  try {
+    await mkdir(join(fixture, 'scripts'), { recursive: true })
+    await mkdir(join(fixture, 'docs'), { recursive: true })
+    await mkdir(join(fixture, 'market'), { recursive: true })
+    await fsp.copyFile(guard, join(fixture, 'scripts', 'check-docs.mjs'))
+    await writeFile(
+      join(fixture, 'package.json'),
+      JSON.stringify({ name: 'dsh-plugin-codemap', version: '0.13.0', dsh: { compatibility: { dshReleases: {} } } }, null, 2),
+      'utf8',
+    )
+    await writeFile(join(fixture, 'CHANGELOG.md'), '# Changelog\n\n## [0.13.0]\n', 'utf8')
+    await writeFile(
+      join(fixture, 'market', 'index.json'),
+      JSON.stringify({ plugins: [{ name: 'dsh-plugin-codemap', versions: [{ version: '0.12.1' }] }] }, null, 2),
+      'utf8',
+    )
+    await writeFile(
+      join(fixture, 'docs', 'release-state.json'),
+      JSON.stringify({ repositoryVersion: '0.13.0', npmPublishedVersion: '0.12.1', npmPublishPending: true }, null, 2),
+      'utf8',
+    )
+
+    const drifted = join(fixture, 'README.md')
+    await writeFile(drifted, 'Run /wiki to build the map.\n', 'utf8')
+    const failed = spawnSync(process.execPath, [join(fixture, 'scripts', 'check-docs.mjs')], { encoding: 'utf8' })
+    assert.equal(failed.status, 1, 'the guard fails when a document drifts')
+    assert.ok(failed.stderr.includes('old-slash-command'), 'the guard names the rule that failed')
+
+    await writeFile(drifted, 'Run /codemap to build the map.\n', 'utf8')
+    const clean = spawnSync(process.execPath, [join(fixture, 'scripts', 'check-docs.mjs')], { encoding: 'utf8' })
+    assert.equal(clean.status, 0, `the guard passes on a clean tree: ${clean.stderr}`)
+  } finally {
+    await rm(fixture, { recursive: true, force: true })
+  }
+})
+
+check('the doctor command reports the installation state', async ({ registry }) => {
+  const command = registry.commands[0]
+  const invocation = { commandId: 'c1', agent: { session: { id: 's1' } }, rawInput: 'doctor', attachments: [], signal: undefined }
+  const answer = await command.handler(invocation)
+  assert.ok(answer.text.includes('自检报告'), 'the doctor answers with a report')
+  for (const title of ['版本三源一致', 'client.js 未陈旧', '输出目录状态', '工作区信任', '注册项计数', '配置面告警']) {
+    assert.ok(answer.text.includes(title), `the report covers ${title}`)
+  }
+  assert.ok(!answer.text.includes('未知子命令'), 'doctor is a registered subcommand')
+})
+
+check('the doctor finds no defect in a healthy tree', async ({ service, root }) => {
+  const report = await doctorReport(service, root)
+  assert.equal(report.pluginVersion, PLUGIN_VERSION)
+  assert.deepEqual(
+    report.checks.map((entry) => entry.id),
+    ['version', 'client-bundle', 'output', 'trust', 'registration', 'config'],
+    'the report covers the six checks',
+  )
+  const byId = new Map(report.checks.map((entry) => [entry.id, entry]))
+  assert.equal(byId.get('version').status, 'ok', 'the three version sources agree')
+  assert.equal(byId.get('trust').status, 'ok', 'the working directory is trusted')
+  assert.equal(byId.get('registration').status, 'ok', 'the runtime receipt lists every registration')
+  assert.equal(byId.get('config').status, 'ok', 'the configuration has no anomaly')
+  assert.equal(report.errors, 0, `the doctor reports no error: ${JSON.stringify(report.checks.filter((c) => c.status === 'error'))}`)
+})
+
+check('the doctor tells a thin page apart from an outdated one', async ({ service, root }) => {
+  const report = await doctorReport(service, root)
+  const output = report.checks.find((entry) => entry.id === 'output')
+  assert.ok(output, 'the report has an output check')
+  assert.notEqual(output.status, 'error', 'a page with little evidence is not an installation defect')
+  assert.ok(output.detail.includes('待复核'), `the report counts the pages that need review: ${output.detail}`)
+  assert.ok(output.detail.includes('人工核对引用'), 'the advice names what actually fixes a page without evidence')
+  assert.ok(
+    !output.detail.includes('/codemap update'),
+    're-generating does not fix a page that carries too little evidence',
+  )
+})
+
+check('the doctor explains a repository without a code map', async ({ service }) => {
+  const emptyRoot = await mkdtemp(join(tmpdir(), 'codemap-doctor-empty-'))
+  try {
+    const report = await doctorReport(service, emptyRoot)
+    const output = report.checks.find((entry) => entry.id === 'output')
+    assert.ok(output, 'the report has an output check')
+    assert.equal(output.status, 'warn', 'a missing code map is a warning, not an error')
+    assert.ok(output.detail.includes('/codemap generate'), 'the warning names the command that fixes it')
+  } finally {
+    await rm(emptyRoot, { recursive: true, force: true })
+  }
 })
 
 /* ------------------------------------------------------------------ *

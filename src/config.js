@@ -48,14 +48,6 @@ export const Config = object(
       integer: true,
       step: 1,
     }),
-    concurrency: number({
-      description: 'Reserved for the multi-agent writer (P1).',
-      default: 3,
-      min: 1,
-      max: 16,
-      integer: true,
-      step: 1,
-    }),
     defaultLanguage: union([constant('zh'), constant('en')], {
       description: 'Default language of the generated pages.',
       default: 'zh',
@@ -65,10 +57,6 @@ export const Config = object(
       default: 'architecture',
       min: 1,
       trim: true,
-    }),
-    autoUpdate: boolean({
-      description: 'Refresh stale pages automatically when the session starts.',
-      default: false,
     }),
     citationThreshold: number({
       description: 'Minimum ratio of valid citations for a page to be marked fresh.',
@@ -105,7 +93,7 @@ export const Config = object(
       default: true,
     }),
     panelFallbackPage: boolean({
-      description: 'Fall back to the landing page when a panel page is missing.',
+      description: 'Register the standalone fallback page route /api/codemap/app.',
       default: true,
     }),
   },

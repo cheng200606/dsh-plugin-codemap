@@ -2,9 +2,63 @@
  * The CodeMap panel: state machine, views and interactions.
  * This file is concatenated into ../../client.js by scripts/build-client.mjs.
  */
+    /**
+     * The elements that can take the keyboard focus inside a dialog.
+     */
+    const FOCUSABLE_SELECTOR = [
+      'a[href]',
+      'button:not([disabled])',
+      'input:not([disabled])',
+      'select:not([disabled])',
+      'textarea:not([disabled])',
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(',')
+
+    /** The focusable elements inside a container, in document order. */
+    function focusableWithin(container) {
+      if (!container || typeof container.querySelectorAll !== 'function') return []
+      return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((node) => {
+        if (!node || node.getAttribute('aria-hidden') === 'true') return false
+        return node.offsetParent !== null || node.getClientRects().length > 0
+      })
+    }
+
+    /**
+     * Keep the keyboard focus inside a dialog: Tab cycles through the
+     * focusable elements and never escapes into the background.
+     */
+    function trapFocus(event, container) {
+      if (event.key !== 'Tab') return
+      const focusable = focusableWithin(container)
+      if (focusable.length === 0) {
+        event.preventDefault()
+        container.focus()
+        return
+      }
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      const active = document.activeElement
+      if (!active || !container.contains(active)) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first).focus()
+        return
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
     /** The central panel: a page tree on the left, the selected page on the right. */
     function CodeMapPanel(props) {
       const t = props.t
+      // The language of the panel UI itself (not the language the wiki is
+      // written in): the dictionary states its own language, the browser
+      // language is the fallback. Errors and hints use this language.
+      const uiLocale = resolveUiLocale(t)
       const [panel, setPanel] = useState(null)
       const [page, setPage] = useState(null)
       const [currentId, setCurrentId] = useState('')
@@ -37,6 +91,15 @@
       const [sidebarOpen, setSidebarOpen] = useState(false)
       // The "more" menu (import entries) and the pending import confirmation.
       const [moreOpen, setMoreOpen] = useState(false)
+      // The narrow-screen header menu: small windows hide the generate button
+      // in the header, so the extra actions move into this menu.
+      const [headerMoreOpen, setHeaderMoreOpen] = useState(false)
+      // The request that failed last, so the retry button can replay exactly
+      // that action instead of only reloading the overview.
+      const [failedAction, setFailedAction] = useState(null)
+      // A failed search keeps the query and the results on screen; its error
+      // lives next to the search box instead of replacing the whole panel.
+      const [searchError, setSearchError] = useState(null)
       const [pendingImport, setPendingImport] = useState(null)
       // The citation source peek: `{ path, line }` while loading, then the
       // payload returned by `/api/codemap/source`.
@@ -75,6 +138,14 @@
       const contentRef = useRef(null)
       const pollRef = useRef(null)
       const toastTimer = useRef(null)
+      // One-shot guards: a failing poll or freshness probe says it once.
+      const pollWarnedRef = useRef(false)
+      const freshnessWarnedRef = useRef(false)
+      // The dialog elements, so the focus can be moved into them.
+      const sourceDialogRef = useRef(null)
+      const importDialogRef = useRef(null)
+      // The narrow-screen header menu, so a click outside can close it.
+      const headerMoreRef = useRef(null)
 
       /** Toggle one sidebar section between expanded and collapsed. */
       const toggleSection = useCallback((id) => {
@@ -125,15 +196,23 @@
           setPanel(data)
           writePanelCache(key, data)
           setError(null)
+          setFailedAction(null)
           return data
         } catch (cause) {
           if (isAbortError(cause)) return null
           setError(toErrorState(cause))
+          setFailedAction({ kind: 'load' })
           return null
         } finally {
           setLoading(false)
         }
       }, [effectiveLanguage, languageQuery, root, rootQuery])
+
+      // Tell the request layer which language the UI speaks before the first
+      // request can fail: the wording of an error depends on it.
+      useEffect(() => {
+        setUiLocale(uiLocale)
+      }, [uiLocale])
 
       useEffect(() => {
         void load()
@@ -167,6 +246,7 @@
             setPage(data)
             setCurrentId(id)
             setError(null)
+            setFailedAction(null)
             setRecent(
               rememberPage({
                 id,
@@ -178,6 +258,7 @@
           } catch (cause) {
             if (isAbortError(cause)) return null
             setError(toErrorState(cause))
+            setFailedAction({ kind: 'page', id })
             return null
           } finally {
             setOpening(false)
@@ -207,10 +288,15 @@
             if (controller.signal.aborted) return null
             setHits(data)
             setError(null)
+            setSearchError(null)
+            setFailedAction(null)
             return data
           } catch (cause) {
             if (isAbortError(cause)) return null
-            setError(toErrorState(cause))
+            // A failed search keeps the query and the results: the error shows
+            // up next to the search box instead of replacing the whole panel.
+            setSearchError(toErrorState(cause))
+            setFailedAction({ kind: 'search', query: trimmed })
             return null
           } finally {
             if (searchAbort.current === controller) {
@@ -273,6 +359,7 @@
           const targetLanguage = languageOverride || effectiveLanguage
           setBusy(true)
           setGen({ status: 'running', phase: 'scan', done: 0, total: 0, failed: 0, current: null, mode, language: targetLanguage })
+          pollWarnedRef.current = false
           const poll = setInterval(() => {
             void requestJson(`/api/codemap/progress?${languageQuery}${rootQuery}`)
               .then((data) => {
@@ -280,6 +367,10 @@
               })
               .catch(() => {
                 // A failed poll keeps the optimistic card; the POST result decides.
+                // Say it once: a silently frozen progress card looks broken.
+                if (pollWarnedRef.current) return
+                pollWarnedRef.current = true
+                showToast(t('progressPollFailed'))
               })
           }, 400)
           pollRef.current = poll
@@ -289,6 +380,7 @@
               body: { mode, language: targetLanguage, dry_run: false, root: root || undefined },
             })
             setError(null)
+            setFailedAction(null)
             if (targetLanguage !== effectiveLanguage) setLanguage(targetLanguage)
             clearPanelCache()
             await load()
@@ -298,6 +390,7 @@
             // A cancelled run surfaces as a normal (failed) generation: the
             // journal recorded it and the previous wiki stays intact.
             setError(toErrorState(cause))
+            setFailedAction({ kind: 'generate', mode, language: targetLanguage })
           } finally {
             if (pollRef.current) {
               clearInterval(pollRef.current)
@@ -312,7 +405,7 @@
             setGraphStale(false)
           }
         },
-        [busy, currentId, effectiveLanguage, languageQuery, load, openPage, root, rootQuery],
+        [busy, currentId, effectiveLanguage, languageQuery, load, openPage, root, rootQuery, showToast, t],
       )
       /** Cancel the active generation through the host. */
       const cancelGenerate = useCallback(async () => {
@@ -322,9 +415,11 @@
             body: { root: root || undefined, language: effectiveLanguage },
           })
         } catch {
-          // The run may have finished between the click and the abort.
+          // The run may have finished between the click and the abort — say so
+          // instead of swallowing the failure silently.
+          showToast(t('cancelFailed'))
         }
-      }, [effectiveLanguage, root])
+      }, [effectiveLanguage, root, showToast, t])
 
       /** Export the wiki of the current repository and banner the result. */
       const exportWiki = useCallback(async () => {
@@ -361,9 +456,13 @@
             setGraphStale(false)
             graphFetchedAtRef.current = Date.now()
             graphSignatureRef.current = data?.signature ?? null
+            setFailedAction(null)
             return data
           } catch (cause) {
-            if (!isAbortError(cause)) setError(toErrorState(cause))
+            if (!isAbortError(cause)) {
+              setError(toErrorState(cause))
+              setFailedAction({ kind: 'graph', level, module: moduleDir })
+            }
             return null
           } finally {
             setGraphLoading(false)
@@ -371,6 +470,27 @@
         },
         [languageQuery, rootQuery],
       )
+
+      /**
+       * Replay the request that failed last, so the retry button really
+       * repeats the failed action instead of only reloading the overview.
+       */
+      const retryLastAction = useCallback(async () => {
+        const action = failedAction
+        if (!action) return void load()
+        if (action.kind === 'search') return void runSearch(action.query)
+        if (action.kind === 'page') return void openPage(action.id)
+        if (action.kind === 'graph') return void fetchGraph(action.level, action.module)
+        if (action.kind === 'generate') return void generate(action.mode, action.language)
+        return void load()
+      }, [failedAction, fetchGraph, generate, load, openPage, runSearch])
+
+      /** Repeat the search that failed; the query on screen is the one to run. */
+      const retrySearch = useCallback(() => {
+        const action = failedAction
+        const value = action && action.kind === 'search' ? action.query : query
+        return runSearch(value)
+      }, [failedAction, query, runSearch])
 
       /** Select a graph node: modules also fetch their impact set. */
       const selectGraphNode = useCallback(
@@ -438,17 +558,54 @@
 
       // Escape closes the source drawer and the import dialog.
       useEffect(() => {
-        if (!sourcePeek && !pendingImport && !helpOpen && !moreOpen) return
+        if (!sourcePeek && !pendingImport && !helpOpen && !moreOpen && !headerMoreOpen) return
         const onKey = (event) => {
           if (event.key !== 'Escape') return
           if (sourcePeek) closeSource()
           else if (pendingImport) setPendingImport(null)
           else if (helpOpen) setHelpOpen(false)
           else if (moreOpen) setMoreOpen(false)
+          else if (headerMoreOpen) setHeaderMoreOpen(false)
         }
         document.addEventListener('keydown', onKey)
         return () => document.removeEventListener('keydown', onKey)
-      }, [sourcePeek, pendingImport, helpOpen, moreOpen, closeSource])
+      }, [sourcePeek, pendingImport, helpOpen, moreOpen, headerMoreOpen, closeSource])
+
+      // A click outside the narrow-screen header menu closes it.
+      useEffect(() => {
+        if (!headerMoreOpen) return undefined
+        const onPointerDown = (event) => {
+          const node = headerMoreRef.current
+          if (node && !node.contains(event.target)) setHeaderMoreOpen(false)
+        }
+        document.addEventListener('pointerdown', onPointerDown, true)
+        return () => document.removeEventListener('pointerdown', onPointerDown, true)
+      }, [headerMoreOpen])
+
+      /**
+       * Dialog focus management: the focus moves inside when a dialog opens,
+       * Tab cycles inside it, and it returns to the opener when it closes.
+       */
+      useEffect(() => {
+        const container = pendingImport
+          ? importDialogRef.current
+          : sourcePeek
+            ? sourceDialogRef.current
+            : null
+        if (!container) return undefined
+        const opener = document.activeElement
+        const focusable = focusableWithin(container)
+        ;(focusable[0] || container).focus()
+        const onKeyDown = (event) => trapFocus(event, container)
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          document.removeEventListener('keydown', onKeyDown, true)
+          // The focus goes back to the element that opened the dialog.
+          if (opener && typeof opener.focus === 'function' && document.contains(opener)) {
+            opener.focus()
+          }
+        }
+      }, [pendingImport, sourcePeek])
 
       /** Import a wiki produced elsewhere, after an explicit confirmation. */
       const runImport = useCallback(
@@ -490,6 +647,7 @@
       useEffect(() => {
         if (mode !== 'graph' || !graphData) return
         let cancelled = false
+        freshnessWarnedRef.current = false
         const check = async () => {
           if (cancelled) return
           const started = Date.now()
@@ -502,7 +660,11 @@
               setGraphStale(true)
             }
           } catch {
-            // A failed freshness probe keeps the last known state.
+            // A failed freshness probe keeps the last known state — but it says
+            // so once, otherwise a dead host looks like a fresh graph.
+            if (freshnessWarnedRef.current) return
+            freshnessWarnedRef.current = true
+            showToast(t('freshnessCheckFailed'))
           }
         }
         void check()
@@ -511,7 +673,7 @@
           cancelled = true
           clearInterval(timer)
         }
-      }, [mode, graphData, rootQuery])
+      }, [mode, graphData, rootQuery, showToast, t])
 
       // Wheel zoom anchored at the cursor. A native non-passive listener is
       // required: React registers wheel handlers passively, and a zooming
@@ -628,9 +790,13 @@
           h('span', { className: 'codemap-tab-label' }, label),
         )
 
+      // While a dialog or the source drawer is open, the background leaves the
+      // accessibility tree: the focus must stay inside the dialog.
+      const backgroundHidden = Boolean(pendingImport || sourcePeek)
+
       const header = h(
         'header',
-        { className: 'codemap-header' },
+        { className: 'codemap-header', 'aria-hidden': backgroundHidden ? 'true' : undefined },
         h(
           'button',
           {
@@ -860,11 +1026,132 @@
             busy ? t('generating') : t('generate'),
           ),
         ),
+        // Narrow windows hide the generate button above, so the extra actions
+        // move into this menu: "regenerate everything" stays reachable.
+        h(
+          'div',
+          {
+            className: 'codemap-header-more',
+            ref: headerMoreRef,
+            style: { position: 'relative', flex: '0 0 auto' },
+          },
+          h(
+            Button,
+            {
+              icon: true,
+              onClick: () => setHeaderMoreOpen((open) => !open),
+              disabled: busy,
+              title: t('moreActions'),
+              active: headerMoreOpen,
+            },
+            h(Glyph, { name: 'more', size: 14 }),
+          ),
+          headerMoreOpen
+            ? h(
+                'div',
+                {
+                  role: 'menu',
+                  'aria-label': t('moreActions'),
+                  style: {
+                    position: 'absolute',
+                    right: 0,
+                    top: 'calc(100% + 6px)',
+                    zIndex: 30,
+                    minWidth: '212px',
+                    padding: '5px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--rw-line)',
+                    background: hostSurface('rgba(30,30,30,0.98)'),
+                    boxShadow: 'var(--rw-shadow)',
+                  },
+                },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'codemap-row',
+                    onClick: () => {
+                      setHeaderMoreOpen(false)
+                      void generate('full')
+                    },
+                    style: {
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '7px 9px',
+                      border: 'none',
+                      borderRadius: '8px',
+                      background: 'transparent',
+                      color: 'var(--rw-fg-2)',
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                    },
+                  },
+                  t('regenerateAll'),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'codemap-row',
+                    onClick: () => {
+                      setHeaderMoreOpen(false)
+                      setPendingImport('qoder')
+                    },
+                    style: {
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '7px 9px',
+                      border: 'none',
+                      borderRadius: '8px',
+                      background: 'transparent',
+                      color: 'var(--rw-fg-2)',
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                    },
+                  },
+                  t('importQoder'),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    role: 'menuitem',
+                    className: 'codemap-row',
+                    onClick: () => {
+                      setHeaderMoreOpen(false)
+                      setPendingImport('dsh')
+                    },
+                    style: {
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '7px 9px',
+                      border: 'none',
+                      borderRadius: '8px',
+                      background: 'transparent',
+                      color: 'var(--rw-fg-2)',
+                      fontSize: '11.5px',
+                      cursor: 'pointer',
+                    },
+                  },
+                  t('importDsh'),
+                ),
+              )
+            : null,
+        ),
       )
 
       const sidebar = h(
         'aside',
-        { className: `codemap-sidebar${sidebarOpen ? ' is-open' : ''}`, 'aria-label': t('allPages') },
+        {
+          className: `codemap-sidebar${sidebarOpen ? ' is-open' : ''}`,
+          'aria-label': t('allPages'),
+          'aria-hidden': backgroundHidden ? 'true' : undefined,
+        },
         h(
           'div',
           { className: 'codemap-search' },
@@ -1043,6 +1330,28 @@
               t('searching'),
             )
           : null,
+        // A failed search keeps the query and the results on screen; the error
+        // sits next to the search box and repeats the search when retried.
+        searchError
+          ? h(
+              'div',
+              {
+                className: 'codemap-error codemap-fade',
+                role: 'alert',
+                style: { marginBottom: '10px', padding: '9px 10px' },
+              },
+              h('div', { className: 'codemap-error-title' }, `${t('errorTitle')} · ${searchError.code || ''}`),
+              h('div', { className: 'codemap-error-body' }, errorText(searchError, 'message') || t('searchFailed')),
+              errorText(searchError, 'hint')
+                ? h('div', { className: 'codemap-error-hint' }, errorText(searchError, 'hint'))
+                : null,
+              h(
+                'div',
+                { style: { marginTop: '9px' } },
+                h(Button, { onClick: () => void retrySearch() }, `↻ ${t('retry')}`),
+              ),
+            )
+          : null,
         hits
           ? h(
               'div',
@@ -1203,6 +1512,15 @@
                         ),
                       ),
                     ),
+                  )
+                : null,
+              // An empty section list would render nothing at all; say so
+              // instead of leaving a blank column.
+              panel && panel.sections && panel.sections.length === 0
+                ? h(
+                    'div',
+                    { style: { padding: '10px 4px', fontSize: '11.5px', lineHeight: 1.6, color: 'var(--rw-fg-3)' } },
+                    t('treeEmpty'),
                   )
                 : null,
               panel && panel.sections
@@ -1404,12 +1722,15 @@
           h('span', { 'aria-hidden': 'true', style: { width: '8px', height: '8px', borderRadius: '50%', background: STATUS_TONE['needs-review'], display: 'inline-block' } }),
           `${t('errorTitle')} · ${error.code}`,
         ),
-        h('div', { className: 'codemap-error-body' }, error.message || t('failed')),
-        error.hint ? h('div', { className: 'codemap-error-hint' }, error.hint) : null,
+        h('div', { className: 'codemap-error-body' }, errorText(error, 'message') || t('failed')),
+        errorText(error, 'hint')
+          ? h('div', { className: 'codemap-error-hint' }, errorText(error, 'hint'))
+          : null,
         h(
           'div',
           { style: { marginTop: '14px' } },
-          h(Button, { onClick: () => void load() }, `↻ ${t('retry')}`),
+          // The retry repeats the request that failed, not just the overview.
+          h(Button, { onClick: () => void retryLastAction() }, `↻ ${t('retry')}`),
         ),
       )
 
@@ -1431,7 +1752,15 @@
       /** The loading state: shimmering skeleton instead of a bare sentence. */
       const loadingView = h(
         'div',
-        { className: 'codemap-loading' },
+        {
+          className: 'codemap-loading',
+          // The skeletons are decorative; the live region tells a screen
+          // reader that the panel is loading.
+          role: 'status',
+          'aria-live': 'polite',
+          'aria-busy': 'true',
+        },
+        h('div', { className: 'codemap-eyebrow', style: { marginBottom: '10px' } }, t('loadingStatus')),
         h(Skeleton, { height: '26px', width: '38%', gap: '18px' }),
         h(Skeleton, { height: '12px', width: '90%' }),
         h(Skeleton, { height: '12px', width: '96%' }),
@@ -2434,6 +2763,14 @@
           h(
             'div',
             { style: { display: 'flex', flexWrap: 'wrap', gap: '10px' } },
+            // No project to show: say it instead of rendering an empty grid.
+            rows.length === 0
+              ? h(
+                  'div',
+                  { style: { flex: '1 1 100%', padding: '14px 2px', fontSize: '11.5px', lineHeight: 1.6, color: 'var(--rw-fg-3)' } },
+                  t('projectsEmpty'),
+                )
+              : null,
             rows.map((row) =>
               h(
                 'button',
@@ -2540,10 +2877,14 @@
       } else if (page) {
         content = pageView()
       } else if (status === 'idle') {
+        // A styled empty state instead of a bare sentence: the reader sees
+        // that the panel is still preparing, not broken.
         content = h(
           'div',
-          { style: { padding: '20px', fontSize: '12px', color: token('--dsw-alias-label-tertiary', '#7d7d7d') } },
-          t('idle'),
+          { className: 'codemap-empty codemap-fade' },
+          h('div', { className: 'codemap-empty-mark' }, h(CodeMapPanelIcon, { size: 26 })),
+          h('div', { className: 'codemap-empty-title' }, t('idle')),
+          h('p', { className: 'codemap-empty-copy' }, t('idleHint')),
         )
       } else if (status === 'empty') {
         content = emptyView
@@ -2560,6 +2901,9 @@
               role: 'dialog',
               'aria-modal': 'true',
               'aria-label': t('sourceTitle'),
+              // The dialog takes the focus while it is open.
+              ref: sourceDialogRef,
+              tabIndex: -1,
             },
             h(
               'div',
@@ -2621,6 +2965,9 @@
                 role: 'dialog',
                 'aria-modal': 'true',
                 'aria-label': t('importTitle'),
+                // The dialog takes the focus while it is open.
+                ref: importDialogRef,
+                tabIndex: -1,
                 onClick: (event) => event.stopPropagation(),
               },
               h('h3', null, t('importTitle')),
@@ -2666,23 +3013,32 @@
           h(
             'main',
             { className: 'codemap-main' },
-            languageMissing
-              ? h(
-                  'div',
-                  { className: 'codemap-banner', role: 'status' },
-                  h('span', null, `${t('langMissing')}（${t('langMissingHint')} ${availableLanguages.join('、')}）`),
-                  h(
-                    Button,
-                    {
-                      onClick: () => void generate('full', effectiveLanguage),
-                      disabled: busy,
-                      primary: true,
-                    },
-                    busy ? t('generating') : t('generateLang'),
-                  ),
-                )
-              : null,
-            content,
+            h(
+              'div',
+              {
+                // The source drawer lives inside this column; the content
+                // behind it leaves the accessibility tree while it is open.
+                'aria-hidden': sourcePeek ? 'true' : undefined,
+                style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 },
+              },
+              languageMissing
+                ? h(
+                    'div',
+                    { className: 'codemap-banner', role: 'status' },
+                    h('span', null, `${t('langMissing')}（${t('langMissingHint')} ${availableLanguages.join('、')}）`),
+                    h(
+                      Button,
+                      {
+                        onClick: () => void generate('full', effectiveLanguage),
+                        disabled: busy,
+                        primary: true,
+                      },
+                      busy ? t('generating') : t('generateLang'),
+                    ),
+                  )
+                : null,
+              content,
+            ),
             sourceDrawer,
           ),
         ),
@@ -2705,6 +3061,7 @@
             className: 'codemap-btn is-icon',
             title: t('helpTip'),
             'aria-label': t('helpTip'),
+            'aria-hidden': backgroundHidden ? 'true' : undefined,
             onClick: () => setHelpOpen((open) => !open),
             style: {
               position: 'absolute',
@@ -2722,6 +3079,7 @@
               'div',
               {
                 className: 'codemap-fade codemap-help',
+                'aria-hidden': backgroundHidden ? 'true' : undefined,
                 style: { background: hostSurface() },
               },
               h(
@@ -2733,6 +3091,10 @@
                   {
                     type: 'button',
                     className: 'codemap-help-close',
+                    // The close button gets an accessible name: a bare ✕ is
+                    // read out as nothing at all.
+                    title: t('close'),
+                    'aria-label': t('close'),
                     onClick: () => setHelpOpen(false),
                   },
                   '✕',
