@@ -209,22 +209,14 @@ export function registerPanelRoutes(ctx, service) {
       }
       const root = await service.resolveRequestRoot(rootHint(url) ?? body?.root)
       const mode = body?.mode === 'update' ? 'update' : 'full'
-      // `?async=1` asks for a background run. The `jobs` service contract is
-      // not confirmed yet, so until it is, the request falls back to a
-      // synchronous run and says so in the response body.
+      // Background submission is not implemented. The presence of jobs.submit
+      // does not make this awaited generation asynchronous.
       const wantsAsync = url.searchParams.get('async') === '1'
-      const jobs = wantsAsync ? optionalService(ctx, 'jobs') : null
-      const backgroundReady = Boolean(jobs && typeof jobs.submit === 'function')
       try {
         const result = mode === 'update'
           ? await service.update({ root, language: body?.language }, undefined)
           : await service.generate({ root, language: body?.language }, undefined)
         if (!wantsAsync) return Response.json(result)
-        if (backgroundReady) {
-          // Reserved for the real background runner; unreachable until the
-          // `jobs` contract is confirmed and submitted to.
-          return Response.json({ ...result, execution: 'async' })
-        }
         return Response.json({
           ...result,
           mode: 'sync',

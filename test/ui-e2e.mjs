@@ -67,10 +67,21 @@ const check = (name, condition, detail = '') => {
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(2200)
-  const cont = page.getByRole('button', { name: '继续' })
-  if (await cont.count()) await cont.first().click().catch(() => {})
-  if (await page.getByText('开始使用', { exact: true }).isVisible()) await page.keyboard.press('Escape')
-  await page.getByText('代码地图', { exact: true }).first().click()
+  const preview = page.getByRole('button', { name: '继续', exact: true }).first()
+  const welcome = page.getByText('开始使用', { exact: true }).first()
+  if (await preview.isVisible()) {
+    await preview.click()
+    // A fresh DSH profile shows the welcome dialog after a transition.
+    await preview.waitFor({ state: 'hidden' })
+    await welcome.waitFor({ state: 'visible', timeout: 3000 }).catch((error) => {
+      if (error.name !== 'TimeoutError') throw error
+    })
+  }
+  if (await welcome.isVisible()) {
+    await page.keyboard.press('Escape')
+    await welcome.waitFor({ state: 'hidden' })
+  }
+  await page.getByRole('button', { name: '代码地图', exact: true }).click()
   await page.waitForTimeout(1400)
 
   check('the panel shell renders', (await page.locator('.codemap-shell').count()) === 1)

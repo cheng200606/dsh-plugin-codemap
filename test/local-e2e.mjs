@@ -24,7 +24,7 @@ import assert from 'node:assert/strict'
 import { apply, CodeMapService } from '../index.js'
 import { buildPagePayload, buildPanelPayload } from '../src/panel.js'
 import { parseMarkdownBlocks } from '../src/markdown.js'
-import { APP_ROUTE, PANEL_ROUTES, ABORT_ROUTE, EXPORT_ROUTE, IMPORT_ROUTE, PROGRESS_ROUTE, GRAPH_ROUTE, IMPACT_ROUTE, SOURCE_ROUTE } from '../src/routes.js'
+import { registerPanelRoutes, APP_ROUTE, PANEL_ROUTES, ABORT_ROUTE, EXPORT_ROUTE, IMPORT_ROUTE, PROGRESS_ROUTE, GRAPH_ROUTE, IMPACT_ROUTE, SOURCE_ROUTE } from '../src/routes.js'
 import { bilingualError, toErrorPayload } from '../src/errors.js'
 import { Config, DEFAULT_CONFIG } from '../src/config.js'
 import { doctorReport } from '../src/doctor.js'
@@ -648,7 +648,40 @@ check('the panel routes serve the panel, a page, a search and a generate', async
   const generated = await generateResponse.json()
   assert.equal(generated.mode, 'update')
   assert.ok(generated.pagesSkipped >= 1, 'the update route must skip the unchanged pages')
+  await assertSynchronousGenerationWithJobs()
 })
+
+async function assertSynchronousGenerationWithJobs() {
+  const routes = []
+  let submissions = 0
+  let updates = 0
+  const context = {
+    get(name) {
+      if (name === 'connection') return { fetch: { register: (route) => routes.push(route) } }
+      if (name === 'jobs') return { submit: () => { submissions += 1 } }
+    },
+  }
+  registerPanelRoutes(context, {
+    config: { panelFallbackPage: false },
+    resolveRequestRoot: async () => '/fixture',
+    update: async () => {
+      updates += 1
+      return { mode: 'update', pagesWritten: 1 }
+    },
+  })
+  const route = routes.find((item) => item.path === PANEL_ROUTES.generate)
+  const response = await route.fetch(new Request('http://127.0.0.1' + route.path + '?async=1', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ mode: 'update' }),
+  }))
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), {
+    mode: 'sync', requestedMode: 'update', execution: 'sync', jobId: null, pagesWritten: 1,
+  })
+  assert.equal(updates, 1)
+  assert.equal(submissions, 0)
+}
 
 check('the menu payload exposes every page with its status and its section', async ({ service, root }) => {
   await service.generate({ root, mode: 'full', language: 'zh' })
