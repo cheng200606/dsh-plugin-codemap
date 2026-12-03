@@ -30,16 +30,19 @@ export function resolveOutputDir(root, outputDir = '.dsh/codemap') {
 /** Every path the plugin writes to, for one repository and one language. */
 export function layoutFor(root, outputDir = '.dsh/codemap', language = 'zh') {
   const base = resolveOutputDir(root, outputDir)
+  if (!['zh', 'en'].includes(language)) throw new Error('不支持的语言')
+  const metaDir = language === 'zh' ? join(base, 'meta') : join(base, 'meta', language)
   return {
     base,
+    metaDir,
     contentDir: join(base, 'content', language),
     knowledgeDir: join(base, 'knowledge', language),
     planPath: join(base, 'codemap_plan.yaml'),
     // The pre-0.12 file name, still read when the new one is absent.
     legacyPlanPath: join(base, 'wiki_plan.yaml'),
-    metaPath: join(base, 'meta', 'codemap.json'),
-    indexPath: join(base, 'meta', 'index.json'),
-    versionPath: join(base, 'meta', 'version.json'),
+    metaPath: join(metaDir, 'codemap.json'),
+    indexPath: join(metaDir, 'index.json'),
+    versionPath: join(metaDir, 'version.json'),
   }
 }
 
@@ -178,17 +181,27 @@ export function parseFrontmatter(markdown) {
  * Read / write helpers                                               *
  * ------------------------------------------------------------------ */
 
-export async function loadMetadata(fs, root, outputDir) {
-  return readJsonFile(fs, layoutFor(root, outputDir).metaPath)
+export async function loadMetadata(fs, root, outputDir, language = 'zh') {
+  const layout = layoutFor(root, outputDir, language)
+  const own = await readJsonFile(fs, layout.metaPath) ?? await readJsonFile(fs, layout.metaPath + '.previous')
+  const meta = own ?? (language === 'en' ? await readJsonFile(fs, layoutFor(root, outputDir).metaPath) : null)
+  if (!meta) return null
+  const storedLanguage = meta.language ?? meta.pages?.[0]?.path?.match(/\/content\/(zh|en)\//)?.[1] ?? 'zh'
+  return language === storedLanguage ? meta : null
 }
 
-export async function saveMetadata(fs, root, outputDir, meta) {
-  const layout = layoutFor(root, outputDir)
+export async function saveMetadata(fs, root, outputDir, meta, language = 'zh') {
+  const layout = layoutFor(root, outputDir, language)
+  // A provider may truncate before reporting a failed write. Readers can
+  // still select the previous complete manifest, including after a restart.
+  const previous = await readJsonFile(fs, layout.metaPath)
+  if (previous) await writeJsonFile(fs, layout.metaPath + '.previous', previous, { workspaceRoot: root })
   await writeJsonFile(fs, layout.metaPath, meta, { workspaceRoot: root })
 }
 
-export async function loadIndex(fs, root, outputDir) {
-  return readJsonFile(fs, layoutFor(root, outputDir).indexPath)
+export async function loadIndex(fs, root, outputDir, language = 'zh') {
+  const meta = await loadMetadata(fs, root, outputDir, language)
+  return readJsonFile(fs, layoutFor(root, meta?.snapshotDir ?? outputDir).indexPath)
 }
 
 export async function saveIndex(fs, root, outputDir, index) {
@@ -196,8 +209,9 @@ export async function saveIndex(fs, root, outputDir, index) {
   await writeJsonFile(fs, layout.indexPath, index, { workspaceRoot: root })
 }
 
-export async function loadVersion(fs, root, outputDir) {
-  return readJsonFile(fs, layoutFor(root, outputDir).versionPath)
+export async function loadVersion(fs, root, outputDir, language = 'zh') {
+  const meta = await loadMetadata(fs, root, outputDir, language)
+  return readJsonFile(fs, layoutFor(root, meta?.snapshotDir ?? outputDir).versionPath)
 }
 
 export async function saveVersion(fs, root, outputDir, value) {
@@ -218,10 +232,18 @@ export async function savePlanText(fs, root, outputDir, text) {
   await fs.writeFile(layout.planPath, text, { workspaceRoot: root })
 }
 
+export function safeArtifactPath(base, path) {
+  if (typeof path !== 'string' || /[\\:\x00-\x1f]/.test(path)
+    || path.split('/').some(part => !part || part === '.' || part === '..' || /[. ]$/.test(part))) {
+    throw new Error('无效的产物相对路径')
+  }
+  return join(base, ...path.split('/'))
+}
+
 /** Write one generated page below `content/<language>/`. */
 export async function savePageFile(fs, { root, outputDir, language, relativePath, markdown }) {
   const layout = layoutFor(root, outputDir, language)
-  const abs = join(layout.contentDir, ...toPosix(relativePath).split('/'))
+  const abs = safeArtifactPath(layout.contentDir, relativePath)
   await fs.writeFile(abs, markdown, { workspaceRoot: root })
   return { path: repoRelative(root, abs), abs }
 }
@@ -229,7 +251,7 @@ export async function savePageFile(fs, { root, outputDir, language, relativePath
 /** Read one generated page below `content/<language>/`. */
 export async function readPageFile(fs, { root, outputDir, language, relativePath }) {
   const layout = layoutFor(root, outputDir, language)
-  const abs = join(layout.contentDir, ...toPosix(relativePath).split('/'))
+  const abs = safeArtifactPath(layout.contentDir, relativePath)
   const markdown = await fs.readFile(abs)
   if (markdown == null) return null
   return { path: repoRelative(root, abs), abs, markdown }
@@ -238,7 +260,7 @@ export async function readPageFile(fs, { root, outputDir, language, relativePath
 /** Write one knowledge card below `knowledge/<language>/`. */
 export async function saveCardFile(fs, { root, outputDir, language, relativePath, markdown }) {
   const layout = layoutFor(root, outputDir, language)
-  const abs = join(layout.knowledgeDir, ...toPosix(relativePath).split('/'))
+  const abs = safeArtifactPath(layout.knowledgeDir, relativePath)
   await fs.writeFile(abs, markdown, { workspaceRoot: root })
   return { path: repoRelative(root, abs), abs }
 }

@@ -11,7 +11,7 @@
  */
 import path from 'node:path'
 import { Buffer } from 'node:buffer'
-import { countLines, toLines, uniq } from './util.js'
+import { hashText, countLines, toLines, uniq } from './util.js'
 import { detectLanguageByPath } from './scan.js'
 
 export { detectLanguageByPath }
@@ -194,6 +194,7 @@ export async function buildIndex(fs, scan, options = {}) {
   }
   sourceFiles.sort(byPath)
 
+  const sourceHashes = Object.create(null)
   let sourceBytes = 0
   let metaBytes = 0
   let sourceBudgetExhausted = false
@@ -235,6 +236,7 @@ export async function buildIndex(fs, scan, options = {}) {
       )
       return null
     }
+    sourceHashes[file.path] = hashText(text)
     return text
   }
 
@@ -256,6 +258,7 @@ export async function buildIndex(fs, scan, options = {}) {
       warnings.push(`Metadata read budget of ${META_READ_BUDGET} bytes exceeded: some manifests and docs were skipped.`)
       return null
     }
+    sourceHashes[relPath] = hashText(text)
     return text
   }
 
@@ -362,6 +365,7 @@ export async function buildIndex(fs, scan, options = {}) {
   }
 
   return {
+    sourceHashes,
     modules,
     symbols,
     dependencies,

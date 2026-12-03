@@ -40,8 +40,8 @@ export function sectionOfPage(pagePath, language) {
 export async function buildPanelPayload(service, root, options = {}) {
   const repository = root || service.resolveRoot()
   const language = options.language || service.config.defaultLanguage
-  const meta = await loadMetadata(service.fs, repository, service.config.outputDir)
-  const status = await service.status(repository)
+  const meta = await loadMetadata(service.fs, repository, service.config.outputDir, language)
+  const status = await service.status(repository, language)
 
   if (!meta) {
     const client = await service.clientStatus()
@@ -75,7 +75,7 @@ export async function buildPanelPayload(service, root, options = {}) {
       cards: [],
       repoStatus: null,
       roots: rootChoices(service, repository),
-      availableLanguages: [],
+      availableLanguages: await service.availableLanguages(repository),
       run: await service.readRunJournal(repository, language),
       client,
       webUrl: client.webUrl ?? null,
@@ -137,6 +137,7 @@ export async function buildPanelPayload(service, root, options = {}) {
     generator: meta.generator ?? null,
     repo: meta.repo ?? null,
     repoStatus: {
+      freshness: await service.freshness(repository, language, meta),
       branch: gitInfo.branch,
       head: gitInfo.head,
       generatedHead,
@@ -204,7 +205,7 @@ export async function buildPagePayload(service, root, pageId, options = {}) {
   // last — the data behind the hierarchical breadcrumb.
   let parents = []
   try {
-    const meta = await loadMetadata(service.fs, repository, service.config.outputDir)
+    const meta = await loadMetadata(service.fs, repository, service.config.outputDir, language)
     if (meta) {
       const byId = new Map((meta.pages ?? []).map((entry) => [entry.id, entry]))
       const chain = []
@@ -338,7 +339,7 @@ async function projectOverviews(service, repository, language) {
       generatedAt: null,
     }
     try {
-      const meta = await loadMetadata(service.fs, choice.path, service.config.outputDir)
+      const meta = await loadMetadata(service.fs, choice.path, service.config.outputDir, language)
       if (meta) {
         row.exists = true
         row.pages = (meta.pages ?? []).length

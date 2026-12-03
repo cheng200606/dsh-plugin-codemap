@@ -34,17 +34,22 @@ concurrency:
 jobs:
   gate:
     name: 质量门禁（check + verify:package）
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
 
     steps:
       - name: 检出代码
         uses: actions/checkout@v4.2.2
 
-      - name: 准备 Node.js 22
+      - name: 准备 Node.js
         uses: actions/setup-node@v4.4.0
         with:
-          node-version: '22'
+          node-version: ${{ matrix.node }}
           # 故意不启用 cache: npm —— 仓库没有 package-lock.json
           # （零第三方依赖，从不提交 lockfile），npm 缓存需要 lockfile 的哈希作为缓存键。
 
@@ -63,6 +68,7 @@ jobs:
         run: npm run verify:package
 
       - name: 门禁必须是只读的，且不得产生 lockfile
+        shell: bash
         run: |
           set -uo pipefail
           if [ -f package-lock.json ]; then

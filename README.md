@@ -69,7 +69,7 @@ AI 编程助手进入一个陌生仓库时，最贵的两件事是**读源码**�
 |---|---|---|
 | 插件市场 | 市场 → 添加源 → 搜索 `codemap` | 已收录后最省事 |
 | 命令行（Git） | `dsh plugin add git+https://github.com/cheng200606/dsh-plugin-codemap.git` | **现在就能用**，无需 npm |
-| 命令行（npm） | `dsh plugin add dsh-plugin-codemap` | npm 已发布 0.12.1（0.13.0 **待发布**，见 [发布状态](docs/release-state.json)） |
+| 命令行（npm） | `dsh plugin add dsh-plugin-codemap` | npm 已发布 0.12.1（0.14.0 **待发布**，见 [发布状态](docs/release-state.json)） |
 | 本地开发 | `link:` 到 profile | 改代码 |
 
 ### 方式一：从 Git 直接安装（当前可用）
@@ -96,7 +96,7 @@ dsh plugin add git+https://github.com/cheng200606/dsh-plugin-codemap.git
 dsh plugin add dsh-plugin-codemap          # 或 dsh plugin add dsh-plugin-codemap@0.12.1
 ```
 
-已发布在 npm：<https://www.npmjs.com/package/dsh-plugin-codemap>（当前 npm latest 为 0.12.1；仓库已在 0.13.0，**待发布**）。
+已发布在 npm：<https://www.npmjs.com/package/dsh-plugin-codemap>（当前 npm latest 为 0.12.1；仓库已在 0.14.0，**待发布**）。
 
 ### 方式四：本地开发（link）
 
@@ -181,7 +181,7 @@ index.js            插件入口：注册服务、工具、命令、提示词段
 client.js           浏览器半体（生成产物，勿直接改）
 client/             浏览器半体源码：10 个分段，构建脚本按序拼接
 src/                服务端：扫描/索引/规划/证据/渲染/校验/检索/服务/路由/自检
-test/               local-e2e（服务端 48 项）、client-graph（12 项）、unit-config（10 项）、ui-e2e（浏览器 20 项）
+test/               local-e2e（服务端 52 项）、client-graph（12 项）、unit-config（10 项）、ui-e2e（浏览器 20 项）
 scripts/            build-client（拼接 + 版本注入）、check-version、check-docs（文档事实守卫）、verify-package（打包演练）
 ```
 

@@ -1,3 +1,4 @@
+import { loadMetadata } from './store.js'
 /**
  * Exact Fetch routes for the Web sidebar panel.
  *
@@ -133,6 +134,11 @@ export function registerPanelRoutes(ctx, service) {
       const url = new URL(request.url)
       const root = await service.resolveRequestRoot(rootHint(url))
       try {
+        if (url.searchParams.get('freshnessOnly') === '1') {
+          const language = url.searchParams.get('language') || service.config.defaultLanguage
+          const meta = await loadMetadata(service.fs, root, service.config.outputDir, language)
+          return Response.json(await service.freshness(root, language, meta))
+        }
         return Response.json(await buildPanelPayload(service, root, {
           language: url.searchParams.get('language') ?? undefined,
         }))
@@ -318,9 +324,7 @@ export function registerPanelRoutes(ctx, service) {
       try {
         const root = await service.resolveRequestRoot(rootHint(new URL(request.url)) ?? body?.root)
         const source = body?.source === 'dsh' ? 'dsh' : 'qoder'
-        const backup = body?.backup === false ? null : await service.backupOutput(root)
-        const result = await service.importWiki(root, source)
-        return Response.json({ ...result, backup })
+        return Response.json(await service.importWiki(root, source, { backup: body?.backup }))
       } catch (error) {
         return errorResponse(error, ERROR_CODES.FAILED)
       }

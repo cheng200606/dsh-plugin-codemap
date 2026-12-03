@@ -23,6 +23,7 @@ export function renderFallbackPage(routes) {
     page: routes.page,
     search: routes.search,
     generate: routes.generate,
+    source: '/api/codemap/source',
   })
   return `<!doctype html>
 <html lang="zh">
@@ -61,10 +62,10 @@ export function renderFallbackPage(routes) {
   <button id="generate">生成</button>
   <select id="lang"><option value="zh">zh</option><option value="en">en</option></select>
 </header>
-<div class="banner" id="state">载入中…</div>
+<div class="banner" id="state" role="status" aria-live="polite">载入中…</div>
 <main>
-  <nav id="tree"><input id="q" placeholder="搜索页面…"></nav>
-  <section id="content"><p class="err" id="err"></p></section>
+  <nav id="tree"><input id="q" aria-label="搜索页面" placeholder="搜索页面…"><div id="links"></div></nav>
+  <section id="content" tabindex="-1"><p class="err" id="err"></p></section>
 </main>
 <script>
 const ROUTES = ${config};
@@ -75,7 +76,11 @@ const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (c
 ));
 
 async function api(path, options) {
-  const response = await fetch(path, options);
+  const url = new URL(path, location.origin);
+  url.searchParams.set('language', state.lang);
+  const root = new URLSearchParams(location.search).get('root') || state.panel?.root;
+  if (root) url.searchParams.set('root', root);
+  const response = await fetch(url, options);
   const text = await response.text();
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
@@ -96,51 +101,63 @@ function setState(text, kind) {
   node.className = kind === 'error' ? 'banner err' : 'banner';
 }
 
+const tr = (zh, en) => state.lang === 'en' ? en : zh;
+let epoch = 0;
+function labels() {
+  document.documentElement.lang = state.lang;
+  $('refresh').textContent = tr('刷新', 'Refresh');
+  $('generate').textContent = tr('生成', 'Generate');
+  $('q').placeholder = tr('搜索页面…', 'Search pages…');
+  $('q').setAttribute('aria-label', $('q').placeholder);
+}
 async function loadPanel() {
-  setState('载入中…');
+  const request = ++epoch;
+  setState(tr('载入中…', 'Loading…'));
   try {
-    state.panel = await api(ROUTES.panel);
+    const data = await api(ROUTES.panel);
+    if (request !== epoch) return;
+    state.panel = data;
   } catch (error) {
-    setState('载入失败：' + error.message + (error.hint ? '（' + error.hint + '）' : ''), 'error');
+    setState(tr('载入失败：', 'Load failed: ') + error.message + (error.hint ? '（' + error.hint + '）' : ''), 'error');
     return;
   }
   const panel = state.panel || {};
   $('root').textContent = panel.root || '';
   const stats = panel.stats || {};
-  $('stats').textContent = [stats.pageCount + ' 页', stats.citationTotal + ' 引用', stats.fresh + ' 新鲜']
+  $('stats').textContent = [stats.pageCount + tr(' 页', ' pages'), stats.citationTotal + tr(' 引用', ' citations'), stats.fresh + tr(' 新鲜', ' fresh')]
     .filter(Boolean).join(' · ');
   const client = panel.client || {};
   const bits = [];
   if (client.composed) bits.push('客户端半体已进图' + (client.served ? '（可取包 ' + client.bytes + ' B）' : '（取包失败）'));
   else if (client.error) bits.push(client.error);
-  setState(bits.join(' · ') || '就绪');
+  setState(tr(bits.join(' · ') || '就绪', 'Ready'));
   renderTree();
 }
 
 function renderTree(hits) {
-  const tree = $('tree');
+  const tree = $('links');
   const panel = state.panel || {};
   const pages = hits || panel.pages || [];
   const sections = panel.sections || [];
   let html = '';
   if (hits) {
-    html += '<h2>搜索结果 (' + pages.length + ')</h2>';
+    html += '<h2>' + tr('搜索结果', 'Search results') + ' (' + pages.length + ')</h2>';
     for (const hit of pages) {
-      html += '<a data-id="' + esc(hit.id) + '">' + esc(hit.title) + '<span class="st">' + esc(hit.id) + '</span></a>';
+      html += '<a href="#content" data-id="' + esc(hit.id) + '">' + esc(hit.title) + '<span class="st">' + esc(hit.id) + '</span></a>';
     }
   } else {
     for (const section of sections) {
       html += '<h2>' + esc(section.label || '根目录') + '</h2>';
       for (const id of section.pages || []) {
         const page = (panel.pages || []).find((p) => p.id === id) || { id, title: id };
-        html += '<a data-id="' + esc(page.id) + '">' + esc(page.title) + '<span class="st">' + esc(page.status || '') + '</span></a>';
+        html += '<a href="#content" data-id="' + esc(page.id) + '">' + esc(page.title) + '<span class="st">' + esc(page.status || '') + '</span></a>';
       }
     }
     const cards = panel.cards || [];
     if (cards.length) {
-      html += '<h2>知识卡</h2>';
+      html += '<h2>' + tr('知识卡', 'Knowledge cards') + '</h2>';
       for (const card of cards) {
-        html += '<a data-id="' + esc('card:' + card.id) + '">' + esc(card.title) + '</a>';
+        html += '<a href="#content" data-id="' + esc('card:' + card.id) + '">' + esc(card.title) + '</a>';
       }
     }
   }
@@ -174,15 +191,36 @@ function renderBlocks(blocks) {
 }
 
 async function openPage(id) {
-  setState('载入页面 ' + id + ' …');
+  const request = ++epoch;
+  setState(tr('载入页面 ', 'Loading ') + id + ' …');
   try {
     const page = await api(ROUTES.page + '?id=' + encodeURIComponent(id));
+    if (request !== epoch) return;
     state.page = page;
-    $('content').innerHTML = '<h1>' + esc(page.title) + '</h1><p class="meta">' + esc(page.path) + ' · ' + esc(page.status) + '</p>' + renderBlocks(page.blocks);
-    setState('就绪');
+    $('content').innerHTML = '<h1>' + esc(page.title) + '</h1><p class="meta">' + esc(page.path) + ' · ' + esc(page.status) + '</p>' + renderBlocks(page.blocks?.[0]?.type === 'heading' && page.blocks[0].text === page.title ? page.blocks.slice(1) : page.blocks);
+    for (const cite of page.citations || []) {
+      const button = document.createElement('button');
+      button.textContent = cite.path + ':' + (cite.startLine || cite.line || 1);
+      button.onclick = async () => {
+        try {
+          const snippet = await api(ROUTES.source + '?path=' + encodeURIComponent(cite.path) + '&line=' + (cite.startLine || cite.line || 1));
+          if (request !== epoch) return;
+          const pre = document.createElement('pre');
+          pre.textContent = snippet.lines.map(row => row.number + ' ' + row.content).join('\\n');
+          const back = document.createElement('button');
+          back.textContent = tr('返回正文', 'Back to page');
+          back.onclick = () => { back.remove(); pre.remove(); button.focus(); };
+          $('content').append(pre, back);
+          back.focus();
+        } catch (error) { setState(error.message, 'error'); }
+      };
+      $('content').append(button);
+    }
+    $('content').focus();
+    setState(tr('就绪', 'Ready'));
   } catch (error) {
     $('content').innerHTML = '<p class="err">' + esc(error.message) + '</p>';
-    setState('载入失败：' + error.message, 'error');
+    setState(tr('载入失败：', 'Load failed: ') + error.message, 'error');
   }
 }
 
@@ -196,15 +234,15 @@ $('q').addEventListener('input', (event) => {
       const result = await api(ROUTES.search + '?q=' + encodeURIComponent(value));
       renderTree(result.hits || []);
     } catch (error) {
-      setState('搜索失败：' + error.message, 'error');
+      setState(tr('搜索失败：', 'Search failed: ') + error.message, 'error');
     }
   }, 200);
 });
 
 $('refresh').addEventListener('click', () => loadPanel());
-$('lang').addEventListener('change', (event) => { state.lang = event.target.value; });
+$('lang').addEventListener('change', (event) => { state.lang = event.target.value; labels(); $('content').replaceChildren(); loadPanel(); });
 $('generate').addEventListener('click', async () => {
-  setState('生成中…');
+  setState(tr('生成中…', 'Generating…'));
   try {
     const result = await api(ROUTES.generate, {
       method: 'POST',
@@ -216,10 +254,13 @@ $('generate').addEventListener('click', async () => {
       + '/' + (result.citations ? result.citations.total : 0));
     await loadPanel();
   } catch (error) {
-    setState('生成失败：' + error.message + (error.hint ? '（' + error.hint + '）' : ''), 'error');
+    setState(tr('生成失败：', 'Generation failed: ') + error.message + (error.hint ? '（' + error.hint + '）' : ''), 'error');
   }
 });
 
+state.lang = new URLSearchParams(location.search).get('language') === 'en' ? 'en' : 'zh';
+$('lang').value = state.lang;
+labels();
 loadPanel();
 </script>
 </body>

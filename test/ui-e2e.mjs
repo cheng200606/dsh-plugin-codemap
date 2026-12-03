@@ -52,7 +52,7 @@ const artifacts = join(here, 'artifacts')
 await mkdir(artifacts, { recursive: true })
 
 const browser = await chromium.launch({ headless: true })
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } })
 const errors = []
 page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`))
 page.on('console', (message) => {
@@ -69,6 +69,7 @@ try {
   await page.waitForTimeout(2200)
   const cont = page.getByRole('button', { name: '继续' })
   if (await cont.count()) await cont.first().click().catch(() => {})
+  if (await page.getByText('开始使用', { exact: true }).isVisible()) await page.keyboard.press('Escape')
   await page.getByText('代码地图', { exact: true }).first().click()
   await page.waitForTimeout(1400)
 
@@ -145,7 +146,7 @@ try {
   await page.getByRole('menuitem').first().click()
   await page.waitForTimeout(250)
   check('import asks for confirmation', (await page.locator('.codemap-modal').count()) === 1)
-  await page.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
 
   // Whether the panel shows the "this language has no pages" banner depends on
   // what is on disk, so ask the panel which languages exist before asserting.

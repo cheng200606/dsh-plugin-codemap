@@ -33,7 +33,7 @@ import {
   buildMetadata,
   GENERATOR_NAME,
   GENERATOR_VERSION,
-  hashInputs,
+  safeArtifactPath,
   layoutFor,
   loadMetadata,
   loadPlanText,
@@ -52,6 +52,7 @@ import {
 import { hashText, nowIso, toPosix, uniq } from './util.js'
 import { bilingualError } from './errors.js'
 
+const writers = new Map()
 const DEFAULT_LANGUAGE = 'zh'
 
 /**
@@ -88,6 +89,7 @@ export class CodeMapService {
     // matches, the expensive scan walk and the per-file index reads are
     // skipped entirely.
     this.profiles = new Map()
+    this.freshnessChecks = new Map()
     // Live generation progress: `root|language` -> { runId, mode, status, phase,
     // total, done, failed, current, startedAt, finishedAt, error? }. The panel
     // polls it through `/api/codemap/progress` while a run is active.
@@ -306,8 +308,7 @@ export class CodeMapService {
    */
   async rootHasWiki(root) {
     try {
-      const meta = await this.fs.stat(join(resolveOutputDir(root, this.config.outputDir), 'meta', 'codemap.json'))
-      return Boolean(meta && meta.type === 'file')
+      return (await this.availableLanguages(root)).length > 0
     } catch {
       return false
     }
@@ -394,16 +395,11 @@ export class CodeMapService {
    */
   async availableLanguages(root) {
     const repository = root || this.resolveRoot()
-    try {
-      const contentDir = join(resolveOutputDir(repository, this.config.outputDir), 'content')
-      const entries = await this.fs.listDir(contentDir)
-      return entries
-        .filter((entry) => entry.type === 'directory')
-        .map((entry) => entry.name)
-        .sort()
-    } catch {
-      return []
+    const languages = []
+    for (const language of ['en', 'zh']) {
+      if (await loadMetadata(this.fs, repository, this.config.outputDir, language)) languages.push(language)
     }
+    return languages
   }
 
   /**
@@ -487,7 +483,7 @@ export class CodeMapService {
   async backupTree(from, to, workspaceRoot) {
     const info = await this.fs.stat(from)
     if (!info || info.type !== 'directory') return null
-    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-')
+    const stamp = crypto.randomUUID()
     const destination = `${to}.bak-${stamp}`
     const files = await this.copyTree(from, destination, workspaceRoot)
     return { path: destination, files: files.length }
@@ -499,9 +495,19 @@ export class CodeMapService {
    * @param {string} root
    * @returns {Promise<{ path: string, files: number }|null>}
    */
+  outputKey(root) {
+    const path = resolvePath(resolveOutputDir(root, this.config.outputDir))
+    return process.platform === 'win32' ? path.toLowerCase() : path
+  }
+
   async backupOutput(root) {
     const base = resolveOutputDir(root, this.config.outputDir)
-    return this.backupTree(base, base, root)
+    const destination = join(base, 'backups', crypto.randomUUID())
+    // Published snapshot files are immutable. Preserve the manifests that select them.
+    const files = await this.copyTree(join(base, 'meta'), join(destination, 'meta'), root)
+    const plan = await loadPlanText(this.fs, root, this.config.outputDir)
+    if (plan) await savePlanText(this.fs, root, destination, plan)
+    return { path: destination, files: files.length + Number(Boolean(plan)) }
   }
 
   /* ---------------------------------------------------------------- *
@@ -514,9 +520,9 @@ export class CodeMapService {
    * @param {string} root - the repository root.
    * @returns {Promise<object>}
    */
-  async status(root) {
+  async status(root, language = this.config.defaultLanguage) {
     const repository = root || this.resolveRoot()
-    const meta = await loadMetadata(this.fs, repository, this.config.outputDir)
+    const meta = await loadMetadata(this.fs, repository, this.config.outputDir, language)
     const git = await this.readGitInfo(repository)
     const pages = Array.isArray(meta?.pages) ? meta.pages : []
     const counts = { fresh: 0, stale: 0, failed: 0, draft: 0 }
@@ -545,7 +551,7 @@ export class CodeMapService {
       generatorVersion: meta?.generator?.version ?? GENERATOR_VERSION,
       languages: meta?.repo?.languages ?? {},
       fileCount: meta?.repo?.fileCount ?? 0,
-      run: await this.readRunJournal(repository),
+      run: await this.readRunJournal(repository, language),
     }
   }
 
@@ -555,6 +561,43 @@ export class CodeMapService {
    * @param {string} root
    * @returns {Promise<{ branch: string|null, head: string|null }>}
    */
+  async freshness(root, language, meta) {
+    const key = JSON.stringify([root, language])
+    const stamp = meta?.snapshotDir
+    const cached = this.freshnessChecks.get(key)
+    if (cached && cached.stamp === stamp && Date.now() < cached.until) return cached.result
+    const record = { stamp, until: Infinity }
+    record.result = this.compareSourceState(root, meta?.sourceState)
+      .catch(() => 'unknown')
+      .then(state => {
+        record.until = Date.now() + 5000
+        return { state, checkedAt: nowIso() }
+      })
+    this.freshnessChecks.set(key, record)
+    return record.result
+  }
+
+  async compareSourceState(root, baseline) {
+    if (!baseline?.complete) return 'unknown'
+    const scan = await scanRepository(this.fs, root, this.config)
+    if (scan.truncated || scan.warnings.some(message => message.startsWith('Could not read'))) return 'unknown'
+    const inventory = hashText(JSON.stringify(scan.files.map(file => [file.path, file.size])))
+    if (baseline.inventory !== inventory) return 'changed'
+    let remaining = 32 * 1024 * 1024
+    let complete = true
+    for (const file of scan.files) {
+      if (!Object.hasOwn(baseline.hashes, file.path) || file.size > remaining) {
+        complete = false
+        continue
+      }
+      const text = await this.fs.readFile(file.abs)
+      if (text === null) return 'unknown'
+      remaining -= Buffer.byteLength(text)
+      if (hashText(text) !== baseline.hashes[file.path]) return 'changed'
+    }
+    return complete ? 'unchanged' : 'unknown'
+  }
+
   async readGitInfo(root) {
     const result = { branch: null, head: null }
     const head = await this.fs.readFile(join(root, '.git', 'HEAD'))
@@ -602,7 +645,7 @@ export class CodeMapService {
    * @param {string} root
    * @param {AbortSignal} [signal]
    */
-  async buildRepositoryProfile(root, signal) {
+  async buildRepositoryProfile(root, signal, refresh = false) {
     const options = {
       maxFiles: this.config.maxFiles,
       maxFileBytes: this.config.maxFileBytes,
@@ -612,7 +655,7 @@ export class CodeMapService {
     const signature = await collectScanSignature(this.fs, root, options)
     const ttl = Number(this.config.cacheTtlMs ?? 5000)
     const cached = signature ? this.profiles.get(root) : null
-    if (cached && cached.signature === signature && Date.now() - cached.at <= ttl) {
+    if (!refresh && cached && cached.signature === signature && Date.now() - cached.at <= ttl) {
       return { scan: cached.scan, index: cached.index, signature }
     }
     const scan = await scanRepository(this.fs, root, options)
@@ -801,8 +844,10 @@ export class CodeMapService {
     const started = Date.now()
     const root = request.root || this.resolveRoot()
     const language = request.language || this.config.defaultLanguage
+    const outputKey = this.outputKey(root)
+    layoutFor(root, this.config.outputDir, language)
     const lockKey = `${root}|${language}`
-    const running = this.runs.get(lockKey)
+    const running = writers.get(outputKey)
     if (running) {
       const error = new Error(`同一仓库已有生成任务在执行（runId=${running.runId}），请等待它结束。`)
       error.code = 'conflict'
@@ -815,6 +860,7 @@ export class CodeMapService {
     // user can cancel it from the progress card.
     const controller = signal ? null : new AbortController()
     const activeSignal = signal ?? controller.signal
+    writers.set(outputKey, { runId })
     this.runs.set(lockKey, { runId, started, controller })
     this.progressStates.set(lockKey, {
       runId,
@@ -867,6 +913,7 @@ export class CodeMapService {
       })
       throw error
     } finally {
+      writers.delete(outputKey)
       this.runs.delete(lockKey)
     }
   }
@@ -929,7 +976,7 @@ export class CodeMapService {
     const template = request.template || this.config.defaultTemplate
     const warnings = []
 
-    const { scan, index } = await this.buildRepositoryProfile(root, signal)
+    const { scan, index } = await this.buildRepositoryProfile(root, signal, true)
     for (const warning of scan.warnings ?? []) warnings.push(warning)
     for (const warning of index.warnings ?? []) warnings.push(warning)
     this.bumpProgress(root, language, { phase: 'plan' })
@@ -954,7 +1001,7 @@ export class CodeMapService {
     })
     for (const warning of evidence.warnings ?? []) warnings.push(warning)
 
-    const previous = await loadMetadata(this.fs, root, this.config.outputDir)
+    const previous = await loadMetadata(this.fs, root, this.config.outputDir, language)
     const previousById = new Map((previous?.pages ?? []).map((page) => [page.id, page]))
 
     const generatedAt = nowIso()
@@ -981,11 +1028,17 @@ export class CodeMapService {
         warnings.push(`页面 ${document.id}：没有收集到证据，已跳过。`)
         continue
       }
-      const inputHash = this.hashPageInputs(document, index)
+      const inputHash = hashText(JSON.stringify({
+        document, template, language, pack, generator: GENERATOR_VERSION,
+        threshold: this.config.citationThreshold,
+        sources: [...new Set([...document.sources.files, ...pack.fileDigests.map(file => file.path)])]
+          .map(path => [path, index.sourceHashes[path] ?? evidence.sourceHashes[path] ?? null]),
+      }))
       const previousPage = previousById.get(document.id)
       const unchanged = mode === 'update'
         && previousPage
         && previousPage.hashes?.inputs === inputHash
+        && await this.fs.exists(safeArtifactPath(root, previousPage.path))
         && (previousPage.status === 'fresh' || previousPage.status === 'needs-review')
 
       if (unchanged && !request.force) {
@@ -1083,7 +1136,8 @@ export class CodeMapService {
 
     // S6 — persist.
     this.bumpProgress(root, language, { phase: 'persist', current: null })
-    const layout = layoutFor(root, this.config.outputDir, language)
+    const snapshotDir = join(this.config.outputDir, 'snapshots', runId)
+    const layout = layoutFor(root, snapshotDir, language)
     const written = []
     for (const page of pages) {
       if (!page?.id) continue
@@ -1108,7 +1162,7 @@ export class CodeMapService {
       })
       const saved = await savePageFile(this.fs, {
         root,
-        outputDir: this.config.outputDir,
+        outputDir: snapshotDir,
         language,
         relativePath: document.path ?? pageFileName(document),
         markdown,
@@ -1122,7 +1176,7 @@ export class CodeMapService {
       written.map((page) => ({
         id: page.id,
         title: page.title,
-        path: this.contentRelative(page.path, language),
+        path: toPosix(relativePath(layout.contentDir, join(root, page.path))),
         status: page.status,
         goal: page.goal,
       })),
@@ -1130,7 +1184,7 @@ export class CodeMapService {
     )
     const savedIndexPage = await savePageFile(this.fs, {
       root,
-      outputDir: this.config.outputDir,
+      outputDir: snapshotDir,
       language,
       relativePath: 'index.md',
       markdown: indexPage,
@@ -1139,12 +1193,12 @@ export class CodeMapService {
     // Knowledge cards: one parent card summarising the repository plus one
     // card per wiki section, mirroring the reference product's card library.
     this.bumpProgress(root, language, { phase: 'cards', current: null })
-    const cardSet = this.buildKnowledgeCards(plan, scan, written, index)
+    const cardSet = this.buildKnowledgeCards(plan, scan, written, index, language)
     for (const card of cardSet) {
       const cardMarkdown = renderCard(card, { generatedAt })
       const savedCard = await saveCardFile(this.fs, {
         root,
-        outputDir: this.config.outputDir,
+        outputDir: snapshotDir,
         language,
         relativePath: `${card.id}.md`,
         markdown: cardMarkdown,
@@ -1164,8 +1218,10 @@ export class CodeMapService {
     }
 
     const git = await this.readGitInfo(root)
-    await savePlanText(this.fs, root, this.config.outputDir, planToYaml(plan))
-    await this.writeRuntimeReceipt(root, language, { runId, mode, pages: written.length })
+    const planText = planToYaml(plan)
+    await savePlanText(this.fs, root, snapshotDir, planText)
+    if (planText !== storedPlanText) await savePlanText(this.fs, root, this.config.outputDir, planText)
+    const receiptPath = await this.writeRuntimeReceipt(root, language, { runId, mode, pages: written.length }, snapshotDir)
 
     // The duration is measured once and reported identically by the tool result
     // and by the persisted metadata, so the two can never disagree.
@@ -1185,15 +1241,37 @@ export class CodeMapService {
       cards,
       stats: { modelCalls: 0, tokensIn: 0, tokensOut: 0, durationMs },
     })
-    await saveMetadata(this.fs, root, this.config.outputDir, meta)
-    await saveIndex(this.fs, root, this.config.outputDir, buildIndexMeta(meta))
-    await saveVersion(this.fs, root, this.config.outputDir, {
+    meta.language = language
+    meta.sourceState = {
+      inventory: hashText(JSON.stringify(scan.files.map(file => [file.path, file.size]))),
+      hashes: { ...index.sourceHashes, ...evidence.sourceHashes },
+      complete: !scan.truncated && !scan.warnings.some(message => message.startsWith('Could not read')),
+    }
+    meta.planPath = repoRelative(root, layout.planPath)
+    meta.indexPage = savedIndexPage.path
+    meta.snapshotDir = toPosix(snapshotDir)
+    await saveIndex(this.fs, root, snapshotDir, buildIndexMeta(meta))
+    await saveVersion(this.fs, root, snapshotDir, {
       schemaVersion: SCHEMA_VERSION,
       generator: { name: GENERATOR_NAME, version: GENERATOR_VERSION },
       node: process.version,
       language,
       lastRun: { runId, mode, generatedAt, pages: written.length },
     })
+    if (signal?.aborted) throw new Error('生成已被用户取消。')
+    // Preserve an English-only legacy wiki before replacing its shared manifest.
+    if (language === 'zh') {
+      const english = await loadMetadata(this.fs, root, this.config.outputDir, 'en')
+      if (english && !english.language) await saveMetadata(this.fs, root, this.config.outputDir, english, 'en')
+    }
+    await saveMetadata(this.fs, root, this.config.outputDir, meta, language)
+    // Keep the legacy diagnostic mirror best-effort after publication.
+    if (receiptPath) {
+      try {
+        const mirror = layoutFor(root, this.config.outputDir, language)
+        await this.fs.writeFile(join(mirror.metaDir, 'runtime.json'), await this.fs.readFile(receiptPath), { workspaceRoot: root })
+      } catch { warnings.push('运行回执镜像写入失败，完整回执位于快照目录。') }
+    }
     // The pages on disk changed: the cached corpus is stale.
     this.invalidateCorpus(root)
 
@@ -1231,7 +1309,7 @@ export class CodeMapService {
   async writeRunJournal(root, language, entry) {
     try {
       const layout = layoutFor(root, this.config.outputDir, language)
-      const path = join(layout.base, 'meta', 'run.json')
+      const path = join(layout.metaDir, 'run.json')
       await this.fs.writeFile(path, `${JSON.stringify(entry, null, 2)}\n`, { workspaceRoot: root })
       return path
     } catch {
@@ -1250,7 +1328,7 @@ export class CodeMapService {
   async readRunJournal(root, language = this.config.defaultLanguage) {
     try {
       const layout = layoutFor(root, this.config.outputDir, language)
-      const text = await this.fs.readFile(join(layout.base, 'meta', 'run.json'))
+      const text = await this.fs.readFile(join(layout.metaDir, 'run.json'))
       if (typeof text !== 'string' || !text.trim()) return null
       return JSON.parse(text)
     } catch {
@@ -1321,9 +1399,9 @@ export class CodeMapService {
    * @param {string} language
    * @param {object} [run]
    */
-  async writeRuntimeReceipt(root, language, run = {}) {
+  async writeRuntimeReceipt(root, language, run = {}, outputDir = this.config.outputDir) {
     if (!this.runtime) return null
-    const layout = layoutFor(root, this.config.outputDir, language)
+    const layout = layoutFor(root, outputDir, language)
     // The client probe costs a graph lookup and a bundle fetch; the
     // configuration can turn it off, in which case the receipt still carries
     // a shape-compatible section that says why it is empty.
@@ -1348,31 +1426,9 @@ export class CodeMapService {
       outputDir: this.config.outputDir,
       language,
     }
-    const path = join(layout.base, 'meta', 'runtime.json')
+    const path = join(layout.metaDir, 'runtime.json')
     await this.fs.writeFile(path, `${JSON.stringify(receipt, null, 2)}\n`, { workspaceRoot: root })
     return path
-  }
-
-  /**
-   * Hash the inputs of one page so an update can detect real changes.
-   */
-  hashPageInputs(document, index) {
-    const files = document?.sources?.files ?? []
-    const sizes = new Map()
-    for (const file of index?.files ?? []) {
-      if (typeof file === 'string') sizes.set(toPosix(file), 0)
-      else if (file && typeof file === 'object') sizes.set(toPosix(file.path ?? file.file ?? ''), Number(file.size ?? file.bytes ?? 0))
-    }
-    for (const module of index?.modules ?? []) {
-      if (!module || typeof module !== 'object') continue
-      for (const file of module.files ?? []) {
-        const path = toPosix(typeof file === 'string' ? file : (file?.path ?? ''))
-        if (path && !sizes.has(path)) sizes.set(path, Number(module.loc ?? 0))
-      }
-    }
-    const entries = files.map((file) => ({ path: toPosix(file), content: String(sizes.get(toPosix(file)) ?? 0) }))
-    entries.push({ path: '#document', content: `${document?.id ?? ''}|${document?.title ?? ''}|${(document?.sources?.symbols ?? []).join(',')}` })
-    return hashInputs(entries)
   }
 
   /**
@@ -1424,7 +1480,7 @@ export class CodeMapService {
    * @param {Array<{id,title,goal,path}>} pages - the written pages.
    * @returns {Array<object>}
    */
-  buildKnowledgeCards(plan, scan, pages, index = {}) {
+  buildKnowledgeCards(plan, scan, pages, index = {}, language = this.config.defaultLanguage) {
     const documents = plan?.codemap?.documents ?? []
     const goalById = new Map(documents.map((document) => [document.id, document.goal ?? '']))
     const languages = Object.entries(scan?.languages ?? {})
@@ -1433,7 +1489,7 @@ export class CodeMapService {
     const pageLinks = (list) =>
       list.map((page) => ({
         title: page.title,
-        path: this.contentRelative(page.path, this.config.defaultLanguage),
+        path: this.contentRelative(page.path, language),
       }))
     const pageById = new Map(pages.map((page) => [page.id, page]))
     const parent = {
@@ -1579,7 +1635,7 @@ export class CodeMapService {
     const parts = toPosix(String(repoRelativePath ?? '')).split('/')
     const marker = parts.indexOf('content')
     const rest = marker >= 0 ? parts.slice(marker + 1) : parts
-    const tail = rest[0] === this.config.defaultLanguage ? rest.slice(1) : rest
+    const tail = ['zh', 'en'].includes(rest[0]) ? rest.slice(1) : rest
     return tail.length >= 2 ? tail[0] : ''
   }
 
@@ -1632,7 +1688,7 @@ export class CodeMapService {
    */
   async corpus(repository, language) {
     const key = `${repository}|${language}`
-    const meta = await loadMetadata(this.fs, repository, this.config.outputDir)
+    const meta = await loadMetadata(this.fs, repository, this.config.outputDir, language)
     if (!meta) {
       this.cache.delete(key)
       return null
@@ -1699,14 +1755,14 @@ export class CodeMapService {
         id: 'index',
         title: '代码地图 导航',
         goal: '代码地图 的落地页，列出全部页面及其状态。',
-        path: repoRelative(repository, join(layout.contentDir, 'index.md')),
+        path: meta.indexPage ?? repoRelative(repository, join(layout.contentDir, 'index.md')),
         kind: 'index',
       },
       {
         id: 'plan',
         title: '页面规划（codemap_plan.yaml）',
         goal: '当前 Wiki 的页面规划：每页的标题、目标与提示，可手工编辑。',
-        path: repoRelative(repository, layout.planPath),
+        path: meta.planPath ?? repoRelative(repository, layout.planPath),
         kind: 'plan',
       },
     ]
@@ -1750,7 +1806,8 @@ export class CodeMapService {
     const repository = root || this.resolveRoot()
     const id = String(pageId ?? '').trim()
     if (!id) throw new Error('page_id 不能为空')
-    const meta = await loadMetadata(this.fs, repository, this.config.outputDir)
+    const language = options.language || this.config.defaultLanguage
+    const meta = await loadMetadata(this.fs, repository, this.config.outputDir, language)
     if (!meta) {
       // The model reads this message, so it names the tool it can actually
       // call — a slash command would be advice the model cannot follow.
@@ -1771,7 +1828,6 @@ export class CodeMapService {
         },
       )
     }
-    const language = options.language || this.config.defaultLanguage
     const pages = meta.pages ?? []
     const page = pages.find((candidate) => candidate.id === id)
       // Accept the "10-architecture/overview" form as well as the flat id.
@@ -1799,8 +1855,8 @@ export class CodeMapService {
     // wiki as well, so they are addressable by a stable id too.
     const layout = layoutFor(repository, this.config.outputDir, language)
     const artefacts = new Map([
-      ['index', { title: '代码地图 导航', path: repoRelative(repository, join(layout.contentDir, 'index.md')) }],
-      ['plan', { title: '页面规划（codemap_plan.yaml）', path: repoRelative(repository, layout.planPath) }],
+      ['index', { title: '代码地图 导航', path: meta.indexPage ?? repoRelative(repository, join(layout.contentDir, 'index.md')) }],
+      ['plan', { title: '页面规划（codemap_plan.yaml）', path: meta.planPath ?? repoRelative(repository, layout.planPath) }],
     ])
     for (const card of meta.cards ?? []) {
       if (!card?.path) continue
@@ -1926,63 +1982,137 @@ export class CodeMapService {
   async exportWiki(root, target = 'qoder') {
     const repository = root || this.resolveRoot()
     const base = resolveOutputDir(repository, this.config.outputDir)
+    const language = this.config.defaultLanguage
+    const meta = await loadMetadata(this.fs, repository, this.config.outputDir, language)
+    if (!meta) throw new Error('请先生成代码地图')
+    const portable = structuredClone(meta)
+    delete portable.snapshotDir
+    delete portable.planPath
+    const files = []
+    const prefix = repoRelative(repository, base)
+    const collect = async (entry, folder) => {
+      const relative = this.contentRelative(entry.path, language)
+      const tail = folder === 'knowledge' ? entry.path.split('/').at(-1) : relative
+      const path = prefix + '/' + folder + '/' + language + '/' + tail
+      const file = await this.readPageByPath(repository, entry.path)
+      if (!file) throw new Error('缺少导出文件 ' + entry.path)
+      entry.path = path
+      files.push({ id: entry.id, path, markdown: file.markdown })
+    }
+    for (const page of portable.pages) await collect(page, 'content')
+    for (const card of portable.cards) await collect(card, 'knowledge')
+    portable.indexPage = prefix + '/content/' + language + '/index.md'
+    const landing = renderIndexPage(portable.pages.map(page => ({
+      ...page, path: this.contentRelative(page.path, language),
+    })), { title: '代码地图', generatedAt: meta.generatedAt })
+    files.push({ id: 'index', path: portable.indexPage, markdown: landing })
+    const bundle = { schemaVersion: SCHEMA_VERSION, language, generator: meta.generator, meta: portable, pages: files }
     if (target === 'qoder') {
       const destination = join(repository, '.qoder', 'codemap')
-      // A previous export may contain hand-edited pages; keep a timestamped
-      // copy before overwriting it.
       const backup = await this.backupTree(destination, destination, repository)
-      const files = await this.copyTree(base, destination, repository)
-      // A write happened below the repository: drop the cached corpus so the
-      // next search or panel payload reflects what is on disk now.
-      this.invalidateCorpus(repository)
-      return { target, path: destination, files, backup }
+      for (const file of files) {
+        await this.fs.writeFile(safeArtifactPath(destination, file.path.slice(prefix.length + 1)), file.markdown, { workspaceRoot: repository })
+      }
+      await saveMetadata(this.fs, repository, destination, portable)
+      const plan = await loadPlanText(this.fs, repository, this.config.outputDir)
+      if (plan) await savePlanText(this.fs, repository, destination, plan)
+      return { target, path: destination, files: files.map(file => file.path), backup }
     }
-    const meta = await loadMetadata(this.fs, repository, this.config.outputDir)
-    const pages = []
-    for (const page of meta?.pages ?? []) {
-      const file = await this.readPageByPath(repository, page.path)
-      if (!file) continue
-      pages.push({ id: page.id, path: page.path, markdown: file.markdown })
-    }
-    const bundle = { schemaVersion: SCHEMA_VERSION, generator: meta?.generator ?? null, meta, pages }
-    const targetPath = join(base, 'export', 'codemap.json')
-    await this.fs.writeFile(targetPath, `${JSON.stringify(bundle, null, 2)}\n`, { workspaceRoot: repository })
-    return { target: 'dsh', path: targetPath, files: 1, pages: pages.length }
+    const path = join(base, 'export', 'codemap.json')
+    await this.fs.writeFile(path, JSON.stringify(bundle), { workspaceRoot: repository })
+    return { target: 'dsh', path, files: 1, pages: portable.pages.length }
   }
 
-  /**
-   * Import a wiki produced elsewhere.
-   *
-   * @param {string} root
-   * @param {'dsh'|'qoder'} [source]
-   */
-  async importWiki(root, source = 'qoder') {
+  async importWiki(root, source = 'qoder', options = {}) {
     const repository = root || this.resolveRoot()
-    const base = resolveOutputDir(repository, this.config.outputDir)
-    if (source === 'qoder') {
-      const origin = join(repository, '.qoder', 'codemap')
-      const files = await this.copyTree(origin, base, repository)
-      return { source, path: base, files, pages: files.filter((file) => file.endsWith('.md')).length }
-    }
-    const bundlePath = join(base, 'export', 'codemap.json')
-    const text = await this.fs.readFile(bundlePath)
-    if (typeof text !== 'string') throw new Error(`未找到导出包：${bundlePath}`)
-    let bundle
+    const key = this.outputKey(repository)
+    if (writers.has(key)) throw Object.assign(new Error('输出目录正在写入'), { code: 'conflict' })
+    const runId = crypto.randomUUID()
+    writers.set(key, { runId })
     try {
-      bundle = JSON.parse(text)
-    } catch (error) {
-      throw new Error(`导出包无法解析：${error?.message ?? error}`)
+      return await this.importSnapshot(repository, source, options, runId)
+    } finally {
+      writers.delete(key)
     }
-    let pages = 0
-    for (const page of bundle.pages ?? []) {
-      if (!page?.path || !page?.markdown) continue
-      const absolute = join(repository, ...toPosix(page.path).split('/'))
-      await this.fs.writeFile(absolute, page.markdown, { workspaceRoot: repository })
-      pages += 1
+  }
+
+  async importSnapshot(repository, source, options, runId) {
+    const base = resolveOutputDir(repository, this.config.outputDir)
+    const prefix = repoRelative(repository, base) + '/'
+    const origin = join(repository, '.qoder', 'codemap')
+    const limit = 32 * 1024 * 1024
+    let bytes = 0
+    const readBounded = async path => {
+      const stat = await this.fs.stat(path)
+      if (!stat || stat.type !== 'file' || stat.size > limit - bytes) throw new Error('导入文件缺失或超限')
+      const text = await this.fs.readFile(path)
+      if (typeof text !== 'string') throw new Error('导入文件缺失')
+      bytes += Buffer.byteLength(text)
+      if (bytes > limit) throw new Error('导入包超限')
+      return text
     }
-    if (bundle.meta) await saveMetadata(this.fs, repository, this.config.outputDir, bundle.meta)
+    const qoder = source === 'qoder'
+    const bundle = qoder
+      ? { schemaVersion: SCHEMA_VERSION, meta: JSON.parse(await readBounded(join(origin, 'meta', 'codemap.json'))) }
+      : JSON.parse(await readBounded(join(base, 'export', 'codemap.json')))
+    const meta = bundle?.meta
+    if (bundle?.schemaVersion !== SCHEMA_VERSION || meta?.schemaVersion !== SCHEMA_VERSION
+      || !Array.isArray(meta.pages) || !Array.isArray(meta.cards) || meta.pages.length + meta.cards.length > 4096) {
+      throw new Error('导入包结构无效')
+    }
+    const language = meta.language ?? meta.pages[0]?.path?.match(/\/content\/(zh|en)\//)?.[1]
+    if (!['zh', 'en'].includes(language) || (bundle.language && bundle.language !== language)) throw new Error('导入语言无效')
+    const bodies = new Map()
+    if (!qoder) {
+      if (!Array.isArray(bundle.pages) || bundle.pages.length > 4097) throw new Error('导入条目超限')
+      for (const item of bundle.pages) {
+        if (typeof item?.markdown !== 'string' || bodies.has(item.path)) throw new Error('导入条目无效')
+        bodies.set(item.path, item.markdown)
+      }
+    }
+    const snapshot = join(base, 'snapshots', runId)
+    const staged = new Map()
+    const stage = async (entry, folder, optional = false) => {
+      const start = prefix + folder + '/' + language + '/'
+      if (!entry?.path?.startsWith(start) || !entry.path.endsWith('.md')) throw new Error('导入文件路径无效')
+      const tail = entry.path.slice(prefix.length)
+      const absolute = safeArtifactPath(snapshot, tail)
+      if (staged.has(absolute)) throw new Error('重复的导入目标')
+      if (!qoder && optional && !bodies.has(entry.path)) return false
+      const markdown = qoder ? await readBounded(safeArtifactPath(origin, tail)) : bodies.get(entry.path)
+      if (typeof markdown !== 'string') throw new Error('导入包缺少正文')
+      bodies.delete(entry.path)
+      staged.set(absolute, markdown)
+      entry.path = repoRelative(repository, absolute)
+      return true
+    }
+    for (const page of meta.pages) await stage(page, 'content')
+    const cards = []
+    for (const card of meta.cards) if (await stage(card, 'knowledge', true)) cards.push(card)
+    meta.cards = cards
+    const landing = { path: prefix + 'content/' + language + '/index.md' }
+    if (!await stage(landing, 'content', true)) {
+      const path = join(snapshot, 'content', language, 'index.md')
+      staged.set(path, renderIndexPage(meta.pages.map(page => ({
+        ...page, path: this.contentRelative(page.path, language),
+      })), { title: '代码地图', generatedAt: meta.generatedAt }))
+      landing.path = repoRelative(repository, path)
+    }
+    if (bodies.size) throw new Error('导入包含未声明文件')
+    meta.language = language
+    meta.indexPage = landing.path
+    meta.snapshotDir = repoRelative(repository, snapshot)
+    meta.generatedAt = nowIso()
+    delete meta.sourceState
+    delete meta.planPath
+    const index = buildIndexMeta(meta)
+    const backup = options.backup === false ? null : await this.backupOutput(repository)
+    for (const [path, markdown] of staged) await this.fs.writeFile(path, markdown, { workspaceRoot: repository })
+    await saveIndex(this.fs, repository, snapshot, index)
+    await saveVersion(this.fs, repository, snapshot, { generator: meta.generator, language, importedAt: meta.generatedAt })
+    await saveMetadata(this.fs, repository, this.config.outputDir, meta, language)
     this.invalidateCorpus(repository)
-    return { source, path: base, files: pages, pages }
+    return { source, path: base, files: staged.size, pages: meta.pages.length, backup }
   }
 
   /**
@@ -2019,7 +2149,10 @@ export class CodeMapService {
    */
   async readPageByPath(root, repoRelativePath) {
     if (!repoRelativePath) return null
-    const absolute = join(root, ...toPosix(repoRelativePath).split('/'))
+    const base = resolveOutputDir(root, this.config.outputDir)
+    const prefix = repoRelative(root, base) + '/'
+    if (!repoRelativePath.startsWith(prefix)) throw new Error('正文路径超出输出目录')
+    const absolute = safeArtifactPath(base, repoRelativePath.slice(prefix.length))
     const markdown = await this.fs.readFile(absolute)
     if (typeof markdown !== 'string') return null
     return { path: repoRelativePath, abs: absolute, markdown }

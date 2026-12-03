@@ -332,7 +332,7 @@ check('generate writes the wiki, the metadata and the index', async ({ service, 
   assert.ok(meta.cards.length > 0, 'a knowledge card must be produced')
   assert.ok(meta.stats.modelCalls === 0, 'generation is deterministic and must not call a model')
 
-  const index = JSON.parse(await fsp.readFile(join(root, '.dsh', 'codemap', 'meta', 'index.json'), 'utf8'))
+  const index = JSON.parse(await fsp.readFile(join(root, meta.snapshotDir, 'meta', 'index.json'), 'utf8'))
   assert.ok(Array.isArray(index.pages) && index.pages.length > 0, 'the retrieval index must list the pages')
 
   const plan = await fsp.readFile(join(root, '.dsh', 'codemap', 'codemap_plan.yaml'), 'utf8')
@@ -1214,6 +1214,77 @@ check('the doctor explains a repository without a code map', async ({ service })
     assert.ok(output.detail.includes('/codemap generate'), 'the warning names the command that fixes it')
   } finally {
     await rm(emptyRoot, { recursive: true, force: true })
+  }
+})
+
+check('content edits, missing bodies and plan changes invalidate incremental pages', async ({ service, root }) => {
+  const source = join(root, 'src', 'index.js')
+  const original = await fsp.readFile(source, 'utf8')
+  await service.generate({ root })
+  await writeFile(source, original.replace('3000', '4000'))
+  const result = await service.update({ root })
+  assert.ok(result.pagesWritten > 0)
+  const unchanged = await service.update({ root })
+  assert.equal(unchanged.pagesWritten, 0)
+  const page = await service.read(root, result.pages[0].id)
+  await rm(join(root, page.path))
+  assert.equal((await service.update({ root })).pagesWritten, 1)
+  const plan = join(root, '.dsh/codemap/codemap_plan.yaml')
+  const before = await fsp.readFile(plan, 'utf8')
+  await writeFile(plan, before.replace('goal:', 'goal: changed #'))
+  assert.ok((await service.update({ root })).pagesWritten > 0)
+  await writeFile(plan, before)
+  await writeFile(source, original)
+})
+
+check('each language selects its own published pages and search corpus', async ({ service, root }) => {
+  const zh = await service.generate({ root })
+  const en = await service.update({ root, language: 'en' })
+  assert.equal(en.pagesWritten, zh.pagesWritten)
+  for (const language of ['zh', 'en']) {
+    const page = await service.read(root, zh.pages[0].id, { language })
+    assert.ok(page.path.includes('/content/' + language + '/'))
+    const hits = await service.search(root, 'formatPrice', { language })
+    assert.ok(hits.some(hit => hit.path.includes('/content/' + language + '/')))
+  }
+  const concurrent = await Promise.allSettled([
+    service.generate({ root }), service.generate({ root, language: 'en' }), service.importWiki(root),
+  ])
+  assert.deepEqual(concurrent.map(result => result.status), ['fulfilled', 'rejected', 'rejected'])
+})
+
+check('a partial metadata write preserves the last published page across restart', async ({ service, ctx, root }) => {
+  const generated = await service.generate({ root })
+  const id = generated.pages[0].id
+  const before = await service.read(root, id)
+  const write = service.fs.writeFile
+  service.fs.writeFile = async (path, text, options) => {
+    if (path.endsWith(join('meta', 'codemap.json'))) {
+      await write(path, '{', options)
+      throw new Error('injected disk failure')
+    }
+    return write(path, text, options)
+  }
+  try {
+    await assert.rejects(service.generate({ root }), /injected disk failure/)
+    const restarted = new CodeMapService(ctx, {})
+    assert.deepEqual(await restarted.read(root, id), before)
+    assert.equal((await restarted.readRunJournal(root)).status, 'failed')
+  } finally { service.fs.writeFile = write }
+})
+
+check('DSH imports validate every destination before a snapshot becomes visible', async ({ service, root }) => {
+  const generated = await service.generate({ root })
+  const { path } = await service.exportWiki(root, 'dsh')
+  const bundle = JSON.parse(await fsp.readFile(path, 'utf8'))
+  assert.equal((await service.importWiki(root, 'dsh')).pages, generated.pagesWritten)
+  const before = await service.read(root, generated.pages[0].id)
+  for (const bad of ['../outside.md', '.dsh/codemap/content/zh/../../outside.md', '.dsh/codemap/content/en/bad.md']) {
+    const invalid = structuredClone(bundle)
+    invalid.pages[0].path = invalid.meta.pages[0].path = bad
+    await writeFile(path, JSON.stringify(invalid))
+    await assert.rejects(service.importWiki(root, 'dsh'))
+    assert.deepEqual(await service.read(root, generated.pages[0].id), before)
   }
 })
 

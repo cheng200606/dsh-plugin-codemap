@@ -178,6 +178,9 @@
         [root],
       )
 
+      const requestScope = useRef('')
+      const scope = JSON.stringify([root, effectiveLanguage])
+      requestScope.current = scope
       /** Load the panel overview (stale-while-revalidate). */
       const load = useCallback(async () => {
         const key = panelCacheKey(root, effectiveLanguage)
@@ -193,18 +196,19 @@
         }
         try {
           const data = await requestJson(`/api/codemap/panel?${languageQuery}${rootQuery}`)
+          if (requestScope.current !== scope) return null
           setPanel(data)
           writePanelCache(key, data)
           setError(null)
           setFailedAction(null)
           return data
         } catch (cause) {
-          if (isAbortError(cause)) return null
+          if (requestScope.current !== scope || isAbortError(cause)) return null
           setError(toErrorState(cause))
           setFailedAction({ kind: 'load' })
           return null
         } finally {
-          setLoading(false)
+          if (requestScope.current === scope) setLoading(false)
         }
       }, [effectiveLanguage, languageQuery, root, rootQuery])
 
@@ -215,8 +219,35 @@
       }, [uiLocale])
 
       useEffect(() => {
+        searchAbort.current?.abort()
+        clearTimeout(searchTimer.current)
+        setHits(null)
+        setPage(null)
         void load()
       }, [load])
+
+      useEffect(() => {
+        if (!panel?.exists) return
+        let active = true
+        let busy = false
+        const tick = async () => {
+          if (busy || document.hidden) return
+          busy = true
+          let freshness
+          try {
+            freshness = await requestJson('/api/codemap/panel?freshnessOnly=1&' + languageQuery + rootQuery)
+          } catch {
+            freshness = { state: 'unknown', checkedAt: new Date().toISOString() }
+          } finally {
+            busy = false
+          }
+          if (active && requestScope.current === scope) {
+            setPanel(old => old && ({ ...old, repoStatus: { ...old.repoStatus, freshness } }))
+          }
+        }
+        const timer = setInterval(tick, 20000)
+        return () => { active = false; clearInterval(timer) }
+      }, [scope, panel?.exists, languageQuery, rootQuery])
 
       // Release the debounce timer and the in-flight request when the panel
       // goes away, so a late response cannot touch a unmounted component.
@@ -243,6 +274,7 @@
             const data = await requestJson(
               `/api/codemap/page?id=${encodeURIComponent(id)}&${languageQuery}${rootQuery}`,
             )
+            if (requestScope.current !== scope) return null
             setPage(data)
             setCurrentId(id)
             setError(null)
@@ -256,12 +288,12 @@
             )
             return data
           } catch (cause) {
-            if (isAbortError(cause)) return null
+            if (requestScope.current !== scope || isAbortError(cause)) return null
             setError(toErrorState(cause))
             setFailedAction({ kind: 'page', id })
             return null
           } finally {
-            setOpening(false)
+            if (requestScope.current === scope) setOpening(false)
           }
         },
         [languageQuery, rootQuery],
@@ -761,7 +793,7 @@
       // explain itself instead of rendering an empty wiki.
       const availableLanguages = Array.isArray(panel?.availableLanguages) ? panel.availableLanguages : []
       const languageMissing = Boolean(
-        panel && panel.exists && availableLanguages.length > 0 && !availableLanguages.includes(effectiveLanguage),
+        panel && availableLanguages.length > 0 && !availableLanguages.includes(effectiveLanguage),
       )
       // The host and the browser half are versioned together; a mismatch means
       // the shell is still serving an older bundle and a reload is required.
@@ -853,7 +885,7 @@
         ),
         // Wiki freshness: the branch moved on since the last generation, so
         // the pages may be out of date — one click runs the incremental update.
-        panel && panel.repoStatus && panel.repoStatus.headChanged
+        panel?.repoStatus && (panel.repoStatus.headChanged || panel.repoStatus.freshness?.state === 'changed')
           ? h(
               'button',
               {
@@ -864,7 +896,9 @@
               },
               t('repoChanged'),
             )
-          : null,
+          : panel?.repoStatus?.freshness
+            ? h('span', { title: panel.repoStatus.freshness.checkedAt }, t(panel.repoStatus.freshness.state === 'unchanged' ? 'sourceUnchanged' : 'sourceUnchecked'))
+            : null,
         h(
           'nav',
           { className: 'codemap-tabs', 'aria-label': t('panel') },

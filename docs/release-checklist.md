@@ -1,5 +1,7 @@
 # 上线检查清单 · dsh-plugin-codemap
 
+> 2026-12-03 · 0.14.0 候选包。当前验收进度见 [迭代记录](v0.14-iteration-plan.md)，下文保留 0.13 的历史检查结果。
+
 > 面向 DeepSeek Harness 插件社区发布。逐项打勾，全部通过再发布。
 > 当前状态（0.13.0）：**本地全部通过**——质量闸门 `npm run check` 全绿、文档事实守卫 0 命中、打包演练通过；**发布动作待凭据**：本会话 `npm whoami` 返回 `ENEEDAUTH`（无法登录 npm），且本机无法连通 `github.com`（`git ls-remote` 连接失败），因此代码已提交到本地（`d04345d`）但**尚未推送**；GitHub 仓库已存在并已填好 owner。
 
@@ -10,7 +12,7 @@
 | # | 检查项 | 状态 | 证据 |
 |---|---|---|---|
 | 1.1 | `package.json` 的 `name` 为 `dsh-plugin-codemap`（npm 可用名） | ✅ | `npm view dsh-plugin-codemap` 可查到，npm latest 0.12.1（0.13.0 **待发布**） |
-| 1.2 | `version` 单调递增（0.13.0） | ✅ | `package.json` / `src/version.js` / `client.js` 三处一致，`scripts/check-version.mjs` |
+| 1.2 | `version` 单调递增（0.14.0） | ✅ | `package.json` / `src/version.js` / `client.js` 三处一致，`scripts/check-version.mjs` |
 | 1.3 | 不含 `private: true`（否则无法发布） | ✅ | `npm pack --dry-run` 成功 |
 | 1.4 | `dsh.bundle.patch` 指向 `./cordis.patch.yml` | ✅ | `verify-package.mjs` 断言 |
 | 1.5 | `cordis.patch.yml` 的 patch 行 `id: codemap` / `name: 'dsh-plugin-codemap'` | ✅ | 同上 |
@@ -43,7 +45,7 @@
 
 | # | 检查项 | 状态 | 证据 |
 |---|---|---|---|
-| 3.1 | `npm run check`（陈旧检测 + 版本 + 文档事实 + 三套自检 + e2e） | ✅ | local-e2e 48 项、client-graph 12 项、unit-config 10 项全绿 |
+| 3.1 | `npm run check`（陈旧检测 + 版本 + 文档事实 + 三套自检 + e2e） | ✅ | local-e2e 52 项、client-graph 12 项、unit-config 10 项全绿 |
 | 3.2 | 真实 DSH Web 实例加载插件并渲染面板 | ✅ | 面板 10 页 / 10 卡 / 155 引用 / 100% fresh |
 | 3.3 | 浏览器回归（Playwright） | ✅ | `test/ui-e2e.mjs` 20 项，0 console error |
 | 3.4 | 生成产物落在 `.dsh/codemap/`，路由为 `/api/codemap/*` | ✅ | 实机生成结果 |
@@ -73,7 +75,7 @@
 | 5.4 | 打 tag 并推送 | `git tag -a v0.13.0 -m "CodeMap 0.13.0"` → `git push origin v0.13.0` | ⏳ 待执行（tag 未创建，避免本地 tag 与未发布的 npm 版本对不上） |
 | 5.5 | npm 登录 | `npm login`（registry 需切到 `https://registry.npmjs.org`） | ⏳ 本会话无凭据（`npm whoami` → `ENEEDAUTH`） |
 | 5.6 | 发布到 npm | `npm publish --access public`（或推 tag 触发 `.github/workflows/release.yml`） | ⏳ 待凭据；workflow 已就绪（需仓库 secret `NPM_TOKEN`） |
-| 5.7 | 更新市场索引与社区条目 | `market/index.json` 的 `versions` 追加 0.13.0 + `market/community-entry.yml` | ⏳ 待 npm 发布后执行（先发布再改索引，避免索引指向不存在的版本） |
+| 5.7 | 更新市场索引与社区条目 | `market/index.json` 的 `versions` 追加 0.14.0 + `market/community-entry.yml` | ⏳ 待 npm 发布后执行（先发布再改索引，避免索引指向不存在的版本） |
 | 5.8 | 社区搜索验证 | 搜 `codemap` / `dsh-plugin-codemap` → 安装 → 面板出现「代码地图」 | ⏳ 待发布 |
 | 5.9 | 打 GitHub Release（附 CHANGELOG 摘要） | `gh release create v0.13.0` | ⏳ 待发布 |
 

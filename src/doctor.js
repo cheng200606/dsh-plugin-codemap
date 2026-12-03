@@ -218,7 +218,7 @@ async function checkOutputState(service, root) {
   const outputDir = service?.config?.outputDir ?? '.dsh/codemap'
   const base = resolveOutputDir(root, outputDir)
   try {
-    const meta = await loadMetadata(service.fs, root, outputDir)
+    const meta = await loadMetadata(service.fs, root, outputDir, service.config.defaultLanguage)
     if (!meta) {
       return {
         id,

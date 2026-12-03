@@ -242,7 +242,7 @@ v0.12 曾声明过 `concurrency` / `autoUpdate` 两个键，但代码从未读�
 │   ├── doctor.js         # /codemap doctor 六项只读自检
 │   └── routes.js         # 11 条数据 Fetch 路由 + 降级页
 └── test/
-    ├── local-e2e.mjs     # 服务端端到端（48 项）
+    ├── local-e2e.mjs     # 服务端端到端（52 项）
     ├── client-graph.mjs  # 客户端自检（12 项）
     ├── unit-config.mjs   # 配置面单测（10 项）
     ├── ui-e2e.mjs        # Playwright 浏览器回归（20 项；无 URL 跳过）

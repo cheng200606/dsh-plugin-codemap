@@ -1,6 +1,6 @@
 /**
  * GENERATED FILE — edit `client/*.js` and run `node scripts/build-client.mjs`.
- * Bundle: 10 parts, version 0.13.0.
+ * Bundle: 10 parts, version 0.14.0.
  */
 /* ---- 00-preamble.js ----
  * Module loader, factory header and shared constants.
@@ -44,7 +44,7 @@ window.__ModuleLoader__.load({
     /** Keywords offered when a search returns nothing. */
     const SEARCH_SUGGESTIONS = ['architecture', 'module', 'flow', 'config', 'overview', 'build']
     /** The client bundle version; compared with the host generator version. */
-    const CLIENT_VERSION = '0.13.0'
+    const CLIENT_VERSION = '0.14.0'
     /** How long a graph payload may be reused before a silent refresh. */
     const GRAPH_TTL_MS = 30_000
     /** How often the open graph checks the source signature. */
@@ -165,6 +165,8 @@ window.__ModuleLoader__.load({
       langMissingHint: '当前只有',
       generateLang: '生成该语言版本',
       restartHint: '界面版本与宿主不一致，请重载面板',
+      sourceUnchanged: '未发现变化',
+      sourceUnchecked: '未核验',
       repoChanged: '源码已更新',
       repoChangedHint: '检测到源码变化，点击增量更新 Wiki',
       freshnessCheckFailed: '无法检查源码是否变化',
@@ -317,6 +319,8 @@ window.__ModuleLoader__.load({
       langMissingHint: 'Available:',
       generateLang: 'Generate this language',
       restartHint: 'The panel bundle is older than the host; reload the panel',
+      sourceUnchanged: 'No changes found',
+      sourceUnchecked: 'Unverified',
       repoChanged: 'Source moved on',
       repoChangedHint: 'The source changed since the last run — click to update the wiki incrementally',
       freshnessCheckFailed: 'Could not check whether the source changed',
@@ -2076,6 +2080,9 @@ window.__ModuleLoader__.load({
         [root],
       )
 
+      const requestScope = useRef('')
+      const scope = JSON.stringify([root, effectiveLanguage])
+      requestScope.current = scope
       /** Load the panel overview (stale-while-revalidate). */
       const load = useCallback(async () => {
         const key = panelCacheKey(root, effectiveLanguage)
@@ -2091,18 +2098,19 @@ window.__ModuleLoader__.load({
         }
         try {
           const data = await requestJson(`/api/codemap/panel?${languageQuery}${rootQuery}`)
+          if (requestScope.current !== scope) return null
           setPanel(data)
           writePanelCache(key, data)
           setError(null)
           setFailedAction(null)
           return data
         } catch (cause) {
-          if (isAbortError(cause)) return null
+          if (requestScope.current !== scope || isAbortError(cause)) return null
           setError(toErrorState(cause))
           setFailedAction({ kind: 'load' })
           return null
         } finally {
-          setLoading(false)
+          if (requestScope.current === scope) setLoading(false)
         }
       }, [effectiveLanguage, languageQuery, root, rootQuery])
 
@@ -2113,8 +2121,35 @@ window.__ModuleLoader__.load({
       }, [uiLocale])
 
       useEffect(() => {
+        searchAbort.current?.abort()
+        clearTimeout(searchTimer.current)
+        setHits(null)
+        setPage(null)
         void load()
       }, [load])
+
+      useEffect(() => {
+        if (!panel?.exists) return
+        let active = true
+        let busy = false
+        const tick = async () => {
+          if (busy || document.hidden) return
+          busy = true
+          let freshness
+          try {
+            freshness = await requestJson('/api/codemap/panel?freshnessOnly=1&' + languageQuery + rootQuery)
+          } catch {
+            freshness = { state: 'unknown', checkedAt: new Date().toISOString() }
+          } finally {
+            busy = false
+          }
+          if (active && requestScope.current === scope) {
+            setPanel(old => old && ({ ...old, repoStatus: { ...old.repoStatus, freshness } }))
+          }
+        }
+        const timer = setInterval(tick, 20000)
+        return () => { active = false; clearInterval(timer) }
+      }, [scope, panel?.exists, languageQuery, rootQuery])
 
       // Release the debounce timer and the in-flight request when the panel
       // goes away, so a late response cannot touch a unmounted component.
@@ -2141,6 +2176,7 @@ window.__ModuleLoader__.load({
             const data = await requestJson(
               `/api/codemap/page?id=${encodeURIComponent(id)}&${languageQuery}${rootQuery}`,
             )
+            if (requestScope.current !== scope) return null
             setPage(data)
             setCurrentId(id)
             setError(null)
@@ -2154,12 +2190,12 @@ window.__ModuleLoader__.load({
             )
             return data
           } catch (cause) {
-            if (isAbortError(cause)) return null
+            if (requestScope.current !== scope || isAbortError(cause)) return null
             setError(toErrorState(cause))
             setFailedAction({ kind: 'page', id })
             return null
           } finally {
-            setOpening(false)
+            if (requestScope.current === scope) setOpening(false)
           }
         },
         [languageQuery, rootQuery],
@@ -2659,7 +2695,7 @@ window.__ModuleLoader__.load({
       // explain itself instead of rendering an empty wiki.
       const availableLanguages = Array.isArray(panel?.availableLanguages) ? panel.availableLanguages : []
       const languageMissing = Boolean(
-        panel && panel.exists && availableLanguages.length > 0 && !availableLanguages.includes(effectiveLanguage),
+        panel && availableLanguages.length > 0 && !availableLanguages.includes(effectiveLanguage),
       )
       // The host and the browser half are versioned together; a mismatch means
       // the shell is still serving an older bundle and a reload is required.
@@ -2751,7 +2787,7 @@ window.__ModuleLoader__.load({
         ),
         // Wiki freshness: the branch moved on since the last generation, so
         // the pages may be out of date — one click runs the incremental update.
-        panel && panel.repoStatus && panel.repoStatus.headChanged
+        panel?.repoStatus && (panel.repoStatus.headChanged || panel.repoStatus.freshness?.state === 'changed')
           ? h(
               'button',
               {
@@ -2762,7 +2798,9 @@ window.__ModuleLoader__.load({
               },
               t('repoChanged'),
             )
-          : null,
+          : panel?.repoStatus?.freshness
+            ? h('span', { title: panel.repoStatus.freshness.checkedAt }, t(panel.repoStatus.freshness.state === 'unchanged' ? 'sourceUnchanged' : 'sourceUnchecked'))
+            : null,
         h(
           'nav',
           { className: 'codemap-tabs', 'aria-label': t('panel') },

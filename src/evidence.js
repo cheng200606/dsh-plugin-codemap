@@ -23,7 +23,7 @@
  *   - `index.scripts`   `Array<{ name, command, file }>`
  */
 import { join } from 'node:path'
-import { toLines, toPosix, uniq } from './util.js'
+import { hashText, toLines, toPosix, uniq } from './util.js'
 
 /** Default read budget for one `collectEvidence` call. */
 const DEFAULT_READ_BUDGET = 6 * 1024 * 1024
@@ -311,7 +311,8 @@ export async function collectEvidence(fs, plan, index = {}, scan = {}, options =
     configByFile.get(key.file).push(key)
   }
 
-  const reader = createReader(fs, root, signal, budget, warnings)
+  const sourceHashes = Object.create(null)
+  const reader = createReader(fs, root, signal, budget, warnings, sourceHashes)
   const fallbackFiles = biggestSourceFiles(index, scan, fileSet)
 
   for (const document of documents) {
@@ -544,7 +545,7 @@ export async function collectEvidence(fs, plan, index = {}, scan = {}, options =
     })
   }
 
-  return { packs, warnings }
+  return { packs, warnings, sourceHashes }
 }
 
 /* ------------------------------------------------------------------ *
@@ -558,7 +559,7 @@ export async function collectEvidence(fs, plan, index = {}, scan = {}, options =
  * `get()` is asynchronous too. The cache stores the *promise*, so a file is
  * read at most once even when several claims need it.
  */
-function createReader(fs, root, signal, budget, warnings) {
+function createReader(fs, root, signal, budget, warnings, sourceHashes) {
   const cache = new Map()
   return {
     get(relPath) {
@@ -578,6 +579,7 @@ function createReader(fs, root, signal, budget, warnings) {
             warnings.push(`读取预算（${budget.limit} 字节）已用尽，后续证据改用索引数据。`)
             return null
           }
+          sourceHashes[relPath] = hashText(text)
           budget.bytes += size
           const lines = toLines(text)
           return { text, lines, count: lines.length }
