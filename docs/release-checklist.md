@@ -98,15 +98,15 @@ git tag -d v0.12.1 && git push --delete origin v0.12.1
 | 7.4 | 主面板长列表未虚拟化 | 数百页时 DOM 膨胀 | v0.14 虚拟化 |
 | 7.5 | 本轮未做 Playwright 真机键盘/读屏验证（焦点陷阱等改动只经代码审查） | 无障碍改动缺真机回归 | 有 `DSH_WEB_URL` 环境时跑 `node test/ui-e2e.mjs` |
 
-## 8. 本轮门禁结果（A1–A8）
+## 8. 0.14.0 候选门禁结果
 
 | # | 门禁 | 结果 |
 |---|---|---|
-| A1 | `npm run check` 全绿 | ✅ local-e2e 48 / client-graph 12 / unit-config 10 / 文档守卫 0 命中 / 版本三源一致 |
-| A2 | `npm run verify:package` 通过 | ✅ 23 项断言全绿（打包 → 空目录安装 → 真加载 → 断言注册） |
-| A3 | `npm run check:docs` 0 命中 | ✅ `docs facts ok (67 files, 11 live facts)` |
-| A4 | `client.js` 与 `client/` 一致 | ✅ `client.js is up to date (10 parts)` |
-| A5 | 版本三源一致 | ✅ `package.json` / `src/version.js` / `client.js` = `0.13.0` |
-| A6 | 质量评分卡复评 | ✅ 总分 3.9（目标 ≥3.6）、稳定性 4.0（≥3.5）、文档 4.3（≥4.0）；⚠️ 总分未达「优秀」线 4.0 |
-| A7 | npm / 市场与仓库版本一致 | ⏳ **未达成**：仓库 0.13.0、npm latest 0.12.1、市场索引 0.12.1（无凭据，待发布） |
-| A8 | CI 首跑结果 | ⏳ 本地无法运行 GitHub Actions；工作流已就绪，首次推送后由 CI 产出结论 |
+| A1 | `npm run check` 全绿 | ✅ 服务端端到端 55 项、客户端图 12 项、配置 10 项，以及产物、版本和文档检查 |
+| A2 | `npm run verify:package` 通过 | ✅ 打包、空目录安装、加载及注册断言通过 |
+| A3 | `npm run check:docs` 0 命中 | ✅ 69 个文件、11 条实时事实 |
+| A4 | `client.js` 与 `client/` 一致 | ✅ 10 个客户端片段 |
+| A5 | 版本三源一致 | ✅ `package.json` / `src/version.js` / `client.js` = `0.14.0` |
+| A6 | 质量评分卡复评 | ✅ 总分 4.0，稳定性 4.25，文档与安装 4.125 |
+| A7 | npm / 市场与仓库版本一致 | ⏳ 0.14.0 待发布，npm latest 和市场索引均为 0.12.1。正式发布后更新索引并验证市场安装 |
+| A8 | 远端 CI | ✅ 候选提交的 Windows、Ubuntu 与 Node 22、24 四个组合通过，见 [CI](https://github.com/cheng200606/dsh-plugin-codemap/actions/runs/47303498865) |
