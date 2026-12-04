@@ -1261,6 +1261,7 @@ check('content edits, missing bodies and plan changes invalidate incremental pag
   assert.equal(unchanged.pagesWritten, 0)
   const page = await service.read(root, result.pages[0].id)
   await rm(join(root, page.path))
+  await mkdir(join(root, page.path))
   assert.equal((await service.update({ root })).pagesWritten, 1)
   const plan = join(root, '.dsh/codemap/codemap_plan.yaml')
   const before = await fsp.readFile(plan, 'utf8')
@@ -1286,14 +1287,17 @@ check('each language selects its own published pages and search corpus', async (
   assert.deepEqual(concurrent.map(result => result.status), ['fulfilled', 'rejected', 'rejected'])
 })
 
-check('a partial metadata write preserves the last published page across restart', async ({ service, ctx, root }) => {
+check('failed metadata publications preserve the last published page across restart', async ({ service, ctx, root }) => {
   const generated = await service.generate({ root })
   const id = generated.pages[0].id
   const before = await service.read(root, id)
+  const exported = await service.exportWiki(root, 'dsh')
+  assert.ok(exported.pages > 0)
   const write = service.fs.writeFile
+  let partial = '{'
   service.fs.writeFile = async (path, text, options) => {
     if (path.endsWith(join('meta', 'codemap.json'))) {
-      await write(path, '{', options)
+      await write(path, partial, options)
       throw new Error('injected disk failure')
     }
     return write(path, text, options)
@@ -1303,7 +1307,59 @@ check('a partial metadata write preserves the last published page across restart
     const restarted = new CodeMapService(ctx, {})
     assert.deepEqual(await restarted.read(root, id), before)
     assert.equal((await restarted.readRunJournal(root)).status, 'failed')
+    partial = '{}'
+    await assert.rejects(service.importWiki(root, 'dsh'), /injected disk failure/)
+    assert.deepEqual(await new CodeMapService(ctx, {}).read(root, id), before)
   } finally { service.fs.writeFile = write }
+})
+
+check('cancellation during manifest preparation leaves the published wiki intact', async ({ service, ctx, root }) => {
+  const generated = await service.generate({ root })
+  const id = generated.pages[0].id
+  const before = await service.read(root, id)
+  const write = service.fs.writeFile
+  service.fs.writeFile = async (path, text, options) => {
+    await write(path, text, options)
+    if (path.endsWith(join('meta', 'codemap.json.previous'))) assert.equal(service.abortRun(root), true)
+  }
+  try {
+    await assert.rejects(service.generate({ root }), /取消/)
+    const restarted = new CodeMapService(ctx, {})
+    assert.deepEqual(await restarted.read(root, id), before)
+    assert.equal((await restarted.readRunJournal(root)).error.code, 'aborted')
+  } finally { service.fs.writeFile = write }
+})
+
+check('content checks work without Git or a provider change token', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'codemap-content-'))
+  try {
+    await createFixture(root)
+    await rm(join(root, '.git'), { recursive: true, force: true })
+    const { ctx } = createFakeCtx({ defaultDirectory: root, get: () => root })
+    const service = new CodeMapService(ctx, {})
+    const { listDir, stat } = service.fs
+    service.fs.listDir = async (...args) => (await listDir(...args)).map(entry => ({ ...entry, version: null }))
+    service.fs.stat = async (...args) => {
+      const info = await stat(...args)
+      return info && { ...info, version: null }
+    }
+    await service.generate({ root })
+    const meta = JSON.parse(await fsp.readFile(join(root, '.dsh', 'codemap', 'meta', 'codemap.json'), 'utf8'))
+    assert.equal(await service.compareSourceState(root, meta.sourceState), 'unchanged')
+    const source = join(root, 'src', 'index.js')
+    const original = await fsp.readFile(source, 'utf8')
+    const edited = original.replace('3000', '4000')
+    assert.notEqual(edited, original)
+    await writeFile(source, edited)
+    assert.equal((await service.freshness(root, 'zh', meta)).state, 'changed')
+    assert.ok((await service.update({ root })).pagesWritten > 0)
+    await fsp.rename(source, join(root, 'src', 'renamed.js'))
+    assert.ok((await service.update({ root })).pagesWritten > 0)
+    await rm(join(root, 'src', 'renamed.js'))
+    assert.ok((await service.update({ root })).pagesWritten > 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 check('DSH imports validate every destination before a snapshot becomes visible', async ({ service, root }) => {
@@ -1318,6 +1374,32 @@ check('DSH imports validate every destination before a snapshot becomes visible'
     await writeFile(path, JSON.stringify(invalid))
     await assert.rejects(service.importWiki(root, 'dsh'))
     assert.deepEqual(await service.read(root, generated.pages[0].id), before)
+  }
+})
+
+check('import preserves a legacy English wiki when publishing Chinese', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'codemap-legacy-language-'))
+  try {
+    await createFixture(root)
+    const { ctx } = createFakeCtx({ defaultDirectory: root, get: () => root })
+    const service = new CodeMapService(ctx, {})
+    await service.generate({ root, language: 'zh' })
+    await service.exportWiki(root, 'dsh')
+    const en = await service.generate({ root, language: 'en' })
+    const id = en.pages[0].id
+    const before = await service.read(root, id, { language: 'en' })
+    const metaDir = join(root, '.dsh', 'codemap', 'meta')
+    const englishPath = join(metaDir, 'en', 'codemap.json')
+    const legacy = JSON.parse(await fsp.readFile(englishPath, 'utf8'))
+    delete legacy.language
+    await writeFile(join(metaDir, 'codemap.json'), JSON.stringify(legacy))
+    await rm(englishPath)
+    await service.importWiki(root, 'dsh')
+    const restarted = new CodeMapService(ctx, {})
+    assert.deepEqual(await restarted.read(root, id, { language: 'en' }), before)
+    assert.equal((await restarted.status(root, 'zh')).exists, true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
 

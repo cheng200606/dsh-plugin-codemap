@@ -181,7 +181,7 @@ index.js            插件入口：注册服务、工具、命令、提示词段
 client.js           浏览器半体（生成产物，勿直接改）
 client/             浏览器半体源码：10 个分段，构建脚本按序拼接
 src/                服务端：扫描/索引/规划/证据/渲染/校验/检索/服务/路由/自检
-test/               local-e2e（服务端 52 项）、client-graph（12 项）、unit-config（10 项）、ui-e2e（浏览器 20 项）
+test/               local-e2e（服务端 55 项）、client-graph（12 项）、unit-config（10 项）、ui-e2e（浏览器 20 项）
 scripts/            build-client（拼接 + 版本注入）、check-version、check-docs（文档事实守卫）、verify-package（打包演练）
 ```
 

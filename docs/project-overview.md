@@ -18,7 +18,7 @@
 | [`./src/`](./README.md) | 27 个源文件：扫描 / 索引 / 规划 / 证据 / 叙述层 / 渲染 / 校验 / 检索 / 服务 / 工具 / 命令 / 提示词 / 配置投影 / Markdown 解析 / 面板 DTO / 降级页 / 客户端自检 / 统一错误 / 版本 / Fetch 路由 / 客户端拼接事实源 / 自检命令 |
 | [`./client/`](./client/README.md) | 浏览器半体源码：10 个分段（locale / helpers / styles / components / graph / markdown / request / panel / apply），由 `scripts/build-client.mjs` 拼接为 `client.js` |
 | [`./client.js`](./README.md) | 生成产物：侧栏图标 + 主面板 + 左树/搜索/正文 + 图谱拖拽/缩放 + 源码抽屉 + 缓存 + 响应式 |
-| [`./test/local-e2e.mjs`](./README.md) | 服务端端到端测试（52 项断言） |
+| [`./test/local-e2e.mjs`](./README.md) | 服务端端到端测试（55 项断言） |
 | [`./test/client-graph.mjs`](./README.md) | 客户端半体自检单测：12 项降级分支 |
 | [`./test/unit-config.mjs`](./README.md) | 配置面单测：10 项（默认值 / 钳制 / 死键 / 兼容） |
 | [`./test/ui-e2e.mjs`](./README.md) | Playwright 浏览器回归：20 项交互/视觉断言（无 URL 时跳过） |

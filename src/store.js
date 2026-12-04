@@ -183,20 +183,43 @@ export function parseFrontmatter(markdown) {
 
 export async function loadMetadata(fs, root, outputDir, language = 'zh') {
   const layout = layoutFor(root, outputDir, language)
-  const own = await readJsonFile(fs, layout.metaPath) ?? await readJsonFile(fs, layout.metaPath + '.previous')
-  const meta = own ?? (language === 'en' ? await readJsonFile(fs, layoutFor(root, outputDir).metaPath) : null)
-  if (!meta) return null
-  const storedLanguage = meta.language ?? meta.pages?.[0]?.path?.match(/\/content\/(zh|en)\//)?.[1] ?? 'zh'
-  return language === storedLanguage ? meta : null
+  const candidates = [layout.metaPath, layout.metaPath + '.previous']
+  if (language === 'en') {
+    const legacy = layoutFor(root, outputDir).metaPath
+    candidates.push(legacy, legacy + '.previous')
+  }
+  for (const path of candidates) {
+    const meta = await readManifest(fs, path)
+    const storedLanguage = meta?.language ?? meta?.pages[0]?.path?.match(/\/content\/(zh|en)\//)?.[1] ?? 'zh'
+    if (meta && language === storedLanguage) return meta
+  }
+  return null
 }
 
-export async function saveMetadata(fs, root, outputDir, meta, language = 'zh') {
+async function readManifest(fs, path) {
+  const meta = await readJsonFile(fs, path)
+  return meta?.schemaVersion === SCHEMA_VERSION && Array.isArray(meta.pages) && Array.isArray(meta.cards) ? meta : null
+}
+
+export async function saveMetadata(fs, root, outputDir, meta, language = 'zh', signal) {
   const layout = layoutFor(root, outputDir, language)
   // A provider may truncate before reporting a failed write. Readers can
   // still select the previous complete manifest, including after a restart.
-  const previous = await readJsonFile(fs, layout.metaPath)
+  const previous = await readManifest(fs, layout.metaPath)
   if (previous) await writeJsonFile(fs, layout.metaPath + '.previous', previous, { workspaceRoot: root })
+  if (signal?.aborted) throw new Error('生成已被用户取消。')
   await writeJsonFile(fs, layout.metaPath, meta, { workspaceRoot: root })
+}
+
+export async function publishMetadata(fs, root, outputDir, meta, language, signal) {
+  if (signal?.aborted) throw new Error('生成已被用户取消。')
+  if (language === 'zh') {
+    const english = await loadMetadata(fs, root, outputDir, 'en')
+    if (english && !english.language) {
+      await saveMetadata(fs, root, outputDir, { ...english, language: 'en' }, 'en', signal)
+    }
+  }
+  await saveMetadata(fs, root, outputDir, meta, language, signal)
 }
 
 export async function loadIndex(fs, root, outputDir, language = 'zh') {

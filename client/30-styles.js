@@ -381,6 +381,8 @@
 .codemap-banner .codemap-btn { height: 25px; margin-left: auto; }
 
 .codemap-badge-stale { display: inline-flex; align-items: center; gap: 5px; height: 25px; padding: 0 9px; border: 1px solid color-mix(in srgb, #e0a34a 48%, var(--rw-line)); border-radius: 999px; background: color-mix(in srgb, #e0a34a 10%, transparent); color: #d99a3c; font-size: 10.5px; cursor: pointer; }
+.codemap-freshness { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.codemap-freshness time { color: var(--rw-fg-2); font-size: 10.5px; }
 
 .codemap-modal-mask { position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 22px; background: rgba(0,0,0,.28); backdrop-filter: blur(2px); }
 .codemap-modal { width: min(430px, 100%); padding: 18px 18px 15px; border: 1px solid var(--rw-line); border-radius: 16px; background: var(--rw-surface); background-color: color-mix(in srgb, var(--rw-surface) 96%, #808080 4%); box-shadow: var(--rw-shadow); }

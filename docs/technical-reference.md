@@ -45,7 +45,7 @@ class CodeMapService {
   impactGraph(root, moduleDir)   // 模块上下游（BFS）
   readSourceSnippet(root, path, options?) // 引用背后的源码片段（root 内、拒绝敏感文件）
   availableLanguages(root)       // 磁盘上已生成的语言
-  backupOutput(root)             // 导出/导入前的时间戳备份
+  backupOutput(root)             // 导入前保留当前清单与共享计划
   exportWiki(root, target)       // 导出到 .qoder/codemap 或 JSON 包
   importWiki(root, source)       // 从导出目录导入
 }
@@ -61,7 +61,7 @@ class CodeMapService {
 | S3 Evidence | 否 | 每页一个 `EvidencePack`：`claims[{claim, citations, confidence}]` + `fileDigests` + **叙述层 v2**（符号 JSDoc / 导入 / 被引用 / 路由 / 配置键） |
 | S4 Write | 否 | 按 EvidencePack 渲染页面（frontmatter + 七个固定小节，叙述段为空时省略） |
 | S5 Verify | 否 | 逐条核对 `path:line`：文件存在且行号在范围内 |
-| S6 Persist | 否 | 原子写入页面、`meta/*.json`、`codemap_plan.yaml`、知识卡 |
+| S6 Persist | 否 | 准备新快照，最后切换对应语言的清单。读取端可回退到上一次的完整清单 |
 
 ### 1.4 产物目录
 
@@ -69,15 +69,20 @@ class CodeMapService {
 <repo>/.dsh/codemap/
 ├── codemap_plan.yaml        # 人可编辑的页面规划
 ├── meta/
-│   ├── codemap.json         # 全量元数据（设计文档 §5.9.2）
-│   ├── index.json            # 检索用轻量索引
-│   ├── version.json          # 生成器与运行时簿记
-│   └── runtime.json          # 本次运行的能力回执（服务/工具/命令/提示词段 + 生效配置）
-├── content/<lang>/
-│   ├── index.md              # 落地页，链接全部页面
-│   └── <分组>/<page>.md      # 正文页
-└── knowledge/<lang>/*.md     # 知识卡
+│   ├── codemap.json                 # 中文发布清单
+│   ├── codemap.json.previous        # 中文上一份完整清单
+│   └── en/                          # 英文清单、回退清单及运行记录
+├── snapshots/<runId>/
+│   ├── codemap_plan.yaml            # 生成快照使用的规划副本
+│   ├── meta/                        # 索引、版本、生成运行回执
+│   ├── content/<lang>/              # 首页及本轮写入的页面
+│   └── knowledge/<lang>/            # 本轮知识卡
+└── backups/<id>/                    # 导入前备份的清单和共享规划
 ```
+
+增量更新可引用早先快照中的未变页面。备份清单也依赖原快照，因此这些快照需与清单一起保留。旧布局和旧名计划仍可读取。运行记录位于各语言的元数据目录，回执另有兼容镜像。
+
+DSH JSON 导出写入输出目录下的 `export/codemap.json`。Qoder 导出先备份原目录，再覆盖 `.qoder/codemap` 中与导出包同名的文件。输出目录中的其他文件保留。导入在写入前校验整包，再通过对应语言的清单发布。
 
 页面 frontmatter：`id, title, goal, status(draft|fresh|stale|needs-review), parent, sources[], symbols[], generated_at, source_hash, confidence`。
 正文小节顺序固定：`这一页回答什么` → `关键结论`（每条带 `path:line`） → `结构与流程`（mermaid） → `实现细节` → `源码索引`（表格） → `未决问题`。
@@ -87,7 +92,7 @@ class CodeMapService {
 - 绝不执行仓库内的任何脚本或构建命令。
 - 默认忽略 `.git`、`node_modules`、`dist`、`build`、`.venv`、`__pycache__` 等目录；额外忽略 `.workbuddy` 等。
 - 硬性排除 `.env`、`*.pem`、`*.key`、`secrets/**` 等敏感文件（`SECRET_FILE_PATTERNS`）。
-- 所有写入都落在 `<repo>/<outputDir>` 之内。
+- 生成和导入写到 `<repo>/<outputDir>`。显式 Qoder 导出还会写入约定的 `.qoder/codemap` 与其相邻备份目录。
 - **Web 根目录白名单**：显式 `?root=` 只接受已注册工作区、会话目录、`lastRoot`、默认目录及其子目录；越界直接 `403 forbidden`，不会静默切换到别的仓库。
 - **源码预览路径约束**：`/api/codemap/source` 只接受仓库相对路径，拒绝绝对路径、`..`、敏感文件与 >300 KB 文件，并再次校验解析后的绝对路径仍在 root 内。
 - **导出/导入先备份**：覆盖 `.qoder/codemap` 或当前 Wiki 前，写 `*.bak-<timestamp>` 副本。
@@ -242,7 +247,7 @@ v0.12 曾声明过 `concurrency` / `autoUpdate` 两个键，但代码从未读�
 │   ├── doctor.js         # /codemap doctor 六项只读自检
 │   └── routes.js         # 11 条数据 Fetch 路由 + 降级页
 └── test/
-    ├── local-e2e.mjs     # 服务端端到端（52 项）
+    ├── local-e2e.mjs     # 服务端端到端（55 项）
     ├── client-graph.mjs  # 客户端自检（12 项）
     ├── unit-config.mjs   # 配置面单测（10 项）
     ├── ui-e2e.mjs        # Playwright 浏览器回归（20 项；无 URL 跳过）

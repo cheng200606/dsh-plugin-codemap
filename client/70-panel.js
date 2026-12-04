@@ -228,6 +228,7 @@
 
       useEffect(() => {
         if (!panel?.exists) return
+        const controller = new AbortController()
         let active = true
         let busy = false
         const tick = async () => {
@@ -235,7 +236,8 @@
           busy = true
           let freshness
           try {
-            freshness = await requestJson('/api/codemap/panel?freshnessOnly=1&' + languageQuery + rootQuery)
+            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])
+            freshness = await requestJson('/api/codemap/panel?freshnessOnly=1&' + languageQuery + rootQuery, { signal })
           } catch {
             freshness = { state: 'unknown', checkedAt: new Date().toISOString() }
           } finally {
@@ -246,7 +248,7 @@
           }
         }
         const timer = setInterval(tick, 20000)
-        return () => { active = false; clearInterval(timer) }
+        return () => { active = false; controller.abort(); clearInterval(timer) }
       }, [scope, panel?.exists, languageQuery, rootQuery])
 
       // Release the debounce timer and the in-flight request when the panel
@@ -753,6 +755,13 @@
         if (!panel) return []
         return panel.pages || []
       }, [hits, panel])
+      const freshness = panel?.repoStatus?.freshness
+      const checkedAt = freshness?.checkedAt
+      const wikiChanged = panel?.repoStatus?.headChanged || freshness?.state === 'changed'
+      const freshnessTime = checkedAt && h('time', {
+        dateTime: checkedAt,
+        title: new Date(checkedAt).toLocaleString(uiLocale),
+      }, new Date(checkedAt).toLocaleTimeString(uiLocale, { hour: '2-digit', minute: '2-digit' }))
 
       /**
        * The five panel states: idle, loading, ready, empty, error.
@@ -885,20 +894,18 @@
         ),
         // Wiki freshness: the branch moved on since the last generation, so
         // the pages may be out of date — one click runs the incremental update.
-        panel?.repoStatus && (panel.repoStatus.headChanged || panel.repoStatus.freshness?.state === 'changed')
-          ? h(
-              'button',
-              {
-                className: 'codemap-badge-stale',
-                title: t('repoChangedHint'),
-                role: 'status',
-                onClick: () => void generate('update'),
-              },
-              t('repoChanged'),
+        wikiChanged || freshness
+          ? h('span', { className: 'codemap-freshness', role: 'status' },
+              wikiChanged
+                ? h('button', {
+                    className: 'codemap-badge-stale',
+                    title: t('repoChangedHint'),
+                    onClick: () => void generate('update'),
+                  }, t('repoChanged'))
+                : t(freshness.state === 'unchanged' ? 'sourceUnchanged' : 'sourceUnchecked'),
+              freshnessTime,
             )
-          : panel?.repoStatus?.freshness
-            ? h('span', { title: panel.repoStatus.freshness.checkedAt }, t(panel.repoStatus.freshness.state === 'unchanged' ? 'sourceUnchanged' : 'sourceUnchecked'))
-            : null,
+          : null,
         h(
           'nav',
           { className: 'codemap-tabs', 'aria-label': t('panel') },

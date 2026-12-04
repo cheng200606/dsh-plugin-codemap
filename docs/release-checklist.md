@@ -1,9 +1,8 @@
 # 上线检查清单 · dsh-plugin-codemap
 
-> 2026-12-03 · 0.14.0 候选包。当前验收进度见 [迭代记录](v0.14-iteration-plan.md)，三版 DSH 的候选包安装和关键 Web 路径已验，DSH 0.2.2-rc.5 的 0.13.0 → 0.14.0 → 0.13.0 回退已验。正式发布和市场安装仍未执行。下文保留 0.13 的历史检查结果。
+> 2026-12-04 · 0.14.0 候选包。真实宿主结果与包摘要见 [迭代记录](v0.14-iteration-plan.md)，五维结果见 [质量评分卡](quality-scorecard.md)。正式发布和市场安装等待 npm 授权。
 
 > 面向 DeepSeek Harness 插件社区发布。逐项打勾，全部通过再发布。
-> 当前状态（0.13.0）：**本地全部通过**——质量闸门 `npm run check` 全绿、文档事实守卫 0 命中、打包演练通过；**发布动作待凭据**：本会话 `npm whoami` 返回 `ENEEDAUTH`（无法登录 npm），且本机无法连通 `github.com`（`git ls-remote` 连接失败），因此代码已提交到本地（`d04345d`）但**尚未推送**；GitHub 仓库已存在并已填好 owner。
 
 ---
 
@@ -11,14 +10,14 @@
 
 | # | 检查项 | 状态 | 证据 |
 |---|---|---|---|
-| 1.1 | `package.json` 的 `name` 为 `dsh-plugin-codemap`（npm 可用名） | ✅ | `npm view dsh-plugin-codemap` 可查到，npm latest 0.12.1（0.13.0 **待发布**） |
+| 1.1 | `package.json` 的 `name` 为 `dsh-plugin-codemap`（npm 可用名） | ✅ | 官方 npm registry 可查询，`latest` 为 0.12.1 |
 | 1.2 | `version` 单调递增（0.14.0） | ✅ | `package.json` / `src/version.js` / `client.js` 三处一致，`scripts/check-version.mjs` |
 | 1.3 | 不含 `private: true`（否则无法发布） | ✅ | `npm pack --dry-run` 成功 |
 | 1.4 | `dsh.bundle.patch` 指向 `./cordis.patch.yml` | ✅ | `verify-package.mjs` 断言 |
 | 1.5 | `cordis.patch.yml` 的 patch 行 `id: codemap` / `name: 'dsh-plugin-codemap'` | ✅ | 同上 |
 | 1.6 | `dsh.client.platform: "web"` | ✅ | 同上 |
 | 1.7 | `engines.dsh` 给出区间 `>=0.2.1-rc.5 <0.3.0-0` | ✅ | 市场用它做兼容性判定 |
-| 1.8 | `dsh.compatibility.dshReleases` 列出已实测版本 | ✅ | 0.2.1-rc.5 / 0.2.2-alpha.2 |
+| 1.8 | `dsh.compatibility.dshReleases` 列出已实测版本 | ✅ | 0.2.1-rc.5 / 0.2.2-alpha.2 / 0.2.2-rc.5 |
 | 1.9 | `keywords` 含 `dsh-plugin` 与 `deepseek-harness`（市场检索依据） | ✅ | 同社区包（`dsh-meme` 等）一致 |
 | 1.10 | `files` 白名单包含 index.js / client.js / client / src / scripts / locale / icon / LICENSE / README | ✅ | `npm pack --dry-run` 51 个文件、解包 867.6 kB、打包 222.9 kB |
 | 1.11 | `publishConfig.access: public` | ✅ | `package.json` |
@@ -45,7 +44,7 @@
 
 | # | 检查项 | 状态 | 证据 |
 |---|---|---|---|
-| 3.1 | `npm run check`（陈旧检测 + 版本 + 文档事实 + 三套自检 + e2e） | ✅ | local-e2e 52 项、client-graph 12 项、unit-config 10 项全绿 |
+| 3.1 | `npm run check`（陈旧检测 + 版本 + 文档事实 + 三套自检 + e2e） | ✅ | local-e2e 55 项、client-graph 12 项、unit-config 10 项全绿 |
 | 3.2 | 真实 DSH Web 实例加载插件并渲染面板 | ✅ | 面板 10 页 / 10 卡 / 155 引用 / 100% fresh |
 | 3.3 | 浏览器回归（Playwright） | ✅ | `test/ui-e2e.mjs` 20 项，0 console error |
 | 3.4 | 生成产物落在 `.dsh/codemap/`，路由为 `/api/codemap/*` | ✅ | 实机生成结果 |
@@ -63,7 +62,7 @@
 | 4.5 | `.gitignore` 排除 `.dsh/`、`.qoder/`、`node_modules/`、日志、测试产物 | ✅ |
 | 4.6 | 技术文档随包外发布（`docs/`） | ✅ 随仓库发布（`files[]` 只含运行时资产，文档在仓库与 GitHub 上） |
 | 4.7 | 文档内无 v0.12 改名前的旧标识残留（旧斜杠命令名 / 旧工具名 / 旧规划文件名 / 旧导出目录名） | ✅ `npm run check:docs` 0 命中（禁词 + 实时事实 + 版本串三类规则） |
-| 4.8 | 版本号在仓库 / npm / 市场三处一致 | ⏳ 仓库 0.13.0；npm 已发布 0.12.1（**待发布** 0.13.0）；市场索引仍指向 0.12.1，见 `docs/release-state.json` |
+| 4.8 | 版本号在仓库 / npm / 市场三处一致 | ⏳ 仓库候选 0.14.0，npm 与市场为 0.12.1，见 `docs/release-state.json` |
 
 ## 5. 发布动作（需要账号凭据）
 
@@ -71,15 +70,15 @@
 |---|---|---|---|
 | 5.1 | 创建 GitHub 仓库（公开） | `gh repo create dsh-plugin-codemap --public --source . --remote origin --push` | ✅ 已完成（`github.com/cheng200606/dsh-plugin-codemap`） |
 | 5.2 | 回填 `package.json` 的 owner | `homepage` / `repository` / `bugs` | ✅ 已填 `cheng200606` |
-| 5.3 | 提交并推送 0.13.0 | `git commit -am "feat: v0.13 可推广性收口"` → `git push origin main` | 🟡 **已提交本地**（`d04345d`，36 个文件），⏳ 待推送（本会话无法连通 github.com） |
-| 5.4 | 打 tag 并推送 | `git tag -a v0.13.0 -m "CodeMap 0.13.0"` → `git push origin v0.13.0` | ⏳ 待执行（tag 未创建，避免本地 tag 与未发布的 npm 版本对不上） |
+| 5.3 | 提交并推送候选改动 | `git push origin main` | 以迭代记录中的远端提交及 CI 为准 |
+| 5.4 | 打 tag 并推送 | `git tag -a v0.14.0 -m "CodeMap 0.14.0"` → `git push origin v0.14.0` | ⏳ 等待发布授权。推 tag 会触发发布 |
 | 5.5 | npm 登录 | `npm login`（registry 需切到 `https://registry.npmjs.org`） | ⏳ 本会话无凭据（`npm whoami` → `ENEEDAUTH`） |
 | 5.6 | 发布到 npm | `npm publish --access public`（或推 tag 触发 `.github/workflows/release.yml`） | ⏳ 待凭据；workflow 已就绪（需仓库 secret `NPM_TOKEN`） |
 | 5.7 | 更新市场索引与社区条目 | `market/index.json` 的 `versions` 追加 0.14.0 + `market/community-entry.yml` | ⏳ 待 npm 发布后执行（先发布再改索引，避免索引指向不存在的版本） |
 | 5.8 | 社区搜索验证 | 搜 `codemap` / `dsh-plugin-codemap` → 安装 → 面板出现「代码地图」 | ⏳ 待发布 |
-| 5.9 | 打 GitHub Release（附 CHANGELOG 摘要） | `gh release create v0.13.0` | ⏳ 待发布 |
+| 5.9 | 创建或复核 GitHub Release | `gh release view v0.14.0` | ⏳ 待发布 |
 
-> 发布顺序固定：**提交 → 打 tag → npm publish → 市场索引 → GitHub Release**。索引必须晚于 npm 发布，否则市场会把用户引到一个不存在的版本。
+> 候选提交通过 CI 后，具备权限的维护者推送 tag。发布工作流确认 npm 版本可用后创建 GitHub Release。维护者验证指定版本可安装，再更新市场索引和发布状态。
 
 ## 6. 发布后回滚
 

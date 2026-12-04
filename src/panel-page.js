@@ -86,10 +86,11 @@ async function api(path, options) {
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
   if (!response.ok) {
     const raw = body && typeof body.error === 'object' && body.error !== null ? body.error : body;
-    const detail = (raw && (raw.message || raw.error)) || ('HTTP ' + response.status);
+    const localized = raw?.i18n?.[state.lang];
+    const detail = localized?.message || raw?.message || raw?.error || ('HTTP ' + response.status);
     const error = new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
     error.code = (raw && raw.code) || 'failed';
-    error.hint = (raw && raw.hint) || '';
+    error.hint = localized?.hint ?? raw?.hint ?? '';
     throw error;
   }
   return body;
@@ -107,10 +108,11 @@ function labels() {
   document.documentElement.lang = state.lang;
   $('refresh').textContent = tr('刷新', 'Refresh');
   $('generate').textContent = tr('生成', 'Generate');
+  $('lang').setAttribute('aria-label', tr('语言', 'Language'));
   $('q').placeholder = tr('搜索页面…', 'Search pages…');
   $('q').setAttribute('aria-label', $('q').placeholder);
 }
-async function loadPanel() {
+async function loadPanel(notice) {
   const request = ++epoch;
   setState(tr('载入中…', 'Loading…'));
   try {
@@ -118,6 +120,7 @@ async function loadPanel() {
     if (request !== epoch) return;
     state.panel = data;
   } catch (error) {
+    if (request !== epoch) return;
     setState(tr('载入失败：', 'Load failed: ') + error.message + (error.hint ? '（' + error.hint + '）' : ''), 'error');
     return;
   }
@@ -130,7 +133,7 @@ async function loadPanel() {
   const bits = [];
   if (client.composed) bits.push('客户端半体已进图' + (client.served ? '（可取包 ' + client.bytes + ' B）' : '（取包失败）'));
   else if (client.error) bits.push(client.error);
-  setState(tr(bits.join(' · ') || '就绪', 'Ready'));
+  setState(notice || tr(bits.join(' · ') || '就绪', 'Ready'));
   renderTree();
 }
 
@@ -219,6 +222,7 @@ async function openPage(id) {
     $('content').focus();
     setState(tr('就绪', 'Ready'));
   } catch (error) {
+    if (request !== epoch) return;
     $('content').innerHTML = '<p class="err">' + esc(error.message) + '</p>';
     setState(tr('载入失败：', 'Load failed: ') + error.message, 'error');
   }
@@ -229,12 +233,15 @@ $('q').addEventListener('input', (event) => {
   clearTimeout(searchTimer);
   const value = event.target.value.trim();
   if (!value) { renderTree(); return; }
+  const request = epoch;
+  const isCurrent = () => request === epoch && $('q').value.trim() === value;
   searchTimer = setTimeout(async () => {
+    if (!isCurrent()) return;
     try {
       const result = await api(ROUTES.search + '?q=' + encodeURIComponent(value));
-      renderTree(result.hits || []);
+      if (isCurrent()) renderTree(result.hits || []);
     } catch (error) {
-      setState(tr('搜索失败：', 'Search failed: ') + error.message, 'error');
+      if (isCurrent()) setState(tr('搜索失败：', 'Search failed: ') + error.message, 'error');
     }
   }, 200);
 });
@@ -242,6 +249,8 @@ $('q').addEventListener('input', (event) => {
 $('refresh').addEventListener('click', () => loadPanel());
 $('lang').addEventListener('change', (event) => { state.lang = event.target.value; labels(); $('content').replaceChildren(); loadPanel(); });
 $('generate').addEventListener('click', async () => {
+  const request = ++epoch;
+  $('generate').disabled = true;
   setState(tr('生成中…', 'Generating…'));
   try {
     const result = await api(ROUTES.generate, {
@@ -249,12 +258,16 @@ $('generate').addEventListener('click', async () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ mode: 'full', language: state.lang }),
     });
-    setState('生成完成：写入 ' + (result.pagesWritten ?? 0) + ' 页，跳过 '
-      + (result.pagesSkipped ?? 0) + ' 页，引用 ' + (result.citations ? result.citations.valid : 0)
-      + '/' + (result.citations ? result.citations.total : 0));
-    await loadPanel();
+    if (request !== epoch) return;
+    const written = result.pagesWritten ?? 0;
+    const skipped = result.pagesSkipped ?? 0;
+    const citations = (result.citations?.valid ?? 0) + '/' + (result.citations?.total ?? 0);
+    await loadPanel(tr('生成完成：写入 ' + written + ' 页，跳过 ' + skipped + ' 页，有效引用 ' + citations,
+      'Generation complete: ' + written + ' pages written, ' + skipped + ' skipped, ' + citations + ' valid citations.'));
   } catch (error) {
-    setState(tr('生成失败：', 'Generation failed: ') + error.message + (error.hint ? '（' + error.hint + '）' : ''), 'error');
+    if (request === epoch) setState(tr('生成失败：', 'Generation failed: ') + error.message + (error.hint ? ' (' + error.hint + ')' : ''), 'error');
+  } finally {
+    $('generate').disabled = false;
   }
 });
 

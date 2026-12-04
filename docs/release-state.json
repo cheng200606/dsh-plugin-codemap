@@ -2,6 +2,6 @@
   "repositoryVersion": "0.14.0",
   "npmPublishedVersion": "0.12.1",
   "npmPublishPending": true,
-  "note": "0.14.0 为本地候选版本。npm latest 与市场索引均为 0.12.1。",
-  "checkedAt": "2026-12-03"
+  "note": "仓库候选版本为 0.14.0。npm latest 和市场索引均为 0.12.1，正式发布待维护者授权。",
+  "checkedAt": "2026-12-04"
 }

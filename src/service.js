@@ -34,6 +34,7 @@ import {
   GENERATOR_NAME,
   GENERATOR_VERSION,
   safeArtifactPath,
+  publishMetadata,
   layoutFor,
   loadMetadata,
   loadPlanText,
@@ -1028,17 +1029,18 @@ export class CodeMapService {
         warnings.push(`页面 ${document.id}：没有收集到证据，已跳过。`)
         continue
       }
+      const sources = [...new Set([...document.sources.files, ...pack.fileDigests.map(file => file.path)])]
+        .map(path => [path, evidence.sourceHashes[path] ?? index.sourceHashes[path] ?? null])
       const inputHash = hashText(JSON.stringify({
         document, template, language, pack, generator: GENERATOR_VERSION,
-        threshold: this.config.citationThreshold,
-        sources: [...new Set([...document.sources.files, ...pack.fileDigests.map(file => file.path)])]
-          .map(path => [path, index.sourceHashes[path] ?? evidence.sourceHashes[path] ?? null]),
+        threshold: this.config.citationThreshold, sources,
       }))
       const previousPage = previousById.get(document.id)
       const unchanged = mode === 'update'
         && previousPage
         && previousPage.hashes?.inputs === inputHash
-        && await this.fs.exists(safeArtifactPath(root, previousPage.path))
+        && sources.every(([, digest]) => digest !== null)
+        && (await this.fs.stat(safeArtifactPath(root, previousPage.path)))?.type === 'file'
         && (previousPage.status === 'fresh' || previousPage.status === 'needs-review')
 
       if (unchanged && !request.force) {
@@ -1140,6 +1142,7 @@ export class CodeMapService {
     const layout = layoutFor(root, snapshotDir, language)
     const written = []
     for (const page of pages) {
+      if (signal?.aborted) throw new Error('生成已被用户取消。')
       if (!page?.id) continue
       const document = documents.find((candidate) => candidate.id === page.id)
       const pack = (evidence.packs ?? []).find((candidate) => candidate.pageId === page.id)
@@ -1195,6 +1198,7 @@ export class CodeMapService {
     this.bumpProgress(root, language, { phase: 'cards', current: null })
     const cardSet = this.buildKnowledgeCards(plan, scan, written, index, language)
     for (const card of cardSet) {
+      if (signal?.aborted) throw new Error('生成已被用户取消。')
       const cardMarkdown = renderCard(card, { generatedAt })
       const savedCard = await saveCardFile(this.fs, {
         root,
@@ -1258,13 +1262,7 @@ export class CodeMapService {
       language,
       lastRun: { runId, mode, generatedAt, pages: written.length },
     })
-    if (signal?.aborted) throw new Error('生成已被用户取消。')
-    // Preserve an English-only legacy wiki before replacing its shared manifest.
-    if (language === 'zh') {
-      const english = await loadMetadata(this.fs, root, this.config.outputDir, 'en')
-      if (english && !english.language) await saveMetadata(this.fs, root, this.config.outputDir, english, 'en')
-    }
-    await saveMetadata(this.fs, root, this.config.outputDir, meta, language)
+    await publishMetadata(this.fs, root, this.config.outputDir, meta, language, signal)
     // Keep the legacy diagnostic mirror best-effort after publication.
     if (receiptPath) {
       try {
@@ -2024,6 +2022,7 @@ export class CodeMapService {
   }
 
   async importWiki(root, source = 'qoder', options = {}) {
+    if (!['qoder', 'dsh'].includes(source)) throw new Error('不支持的导入格式')
     const repository = root || this.resolveRoot()
     const key = this.outputKey(repository)
     if (writers.has(key)) throw Object.assign(new Error('输出目录正在写入'), { code: 'conflict' })
@@ -2042,8 +2041,9 @@ export class CodeMapService {
     const origin = join(repository, '.qoder', 'codemap')
     const limit = 32 * 1024 * 1024
     let bytes = 0
-    const readBounded = async path => {
+    const readBounded = async (path, optional = false) => {
       const stat = await this.fs.stat(path)
+      if (!stat && optional) return null
       if (!stat || stat.type !== 'file' || stat.size > limit - bytes) throw new Error('导入文件缺失或超限')
       const text = await this.fs.readFile(path)
       if (typeof text !== 'string') throw new Error('导入文件缺失')
@@ -2072,14 +2072,18 @@ export class CodeMapService {
     }
     const snapshot = join(base, 'snapshots', runId)
     const staged = new Map()
+    const destinations = new Set()
     const stage = async (entry, folder, optional = false) => {
       const start = prefix + folder + '/' + language + '/'
       if (!entry?.path?.startsWith(start) || !entry.path.endsWith('.md')) throw new Error('导入文件路径无效')
       const tail = entry.path.slice(prefix.length)
       const absolute = safeArtifactPath(snapshot, tail)
-      if (staged.has(absolute)) throw new Error('重复的导入目标')
+      const destinationKey = process.platform === 'win32' ? absolute.toLowerCase() : absolute
+      if (destinations.has(destinationKey)) throw new Error('重复的导入目标')
+      destinations.add(destinationKey)
       if (!qoder && optional && !bodies.has(entry.path)) return false
-      const markdown = qoder ? await readBounded(safeArtifactPath(origin, tail)) : bodies.get(entry.path)
+      const markdown = qoder ? await readBounded(safeArtifactPath(origin, tail), optional) : bodies.get(entry.path)
+      if (markdown === null && optional) return false
       if (typeof markdown !== 'string') throw new Error('导入包缺少正文')
       bodies.delete(entry.path)
       staged.set(absolute, markdown)
@@ -2110,7 +2114,7 @@ export class CodeMapService {
     for (const [path, markdown] of staged) await this.fs.writeFile(path, markdown, { workspaceRoot: repository })
     await saveIndex(this.fs, repository, snapshot, index)
     await saveVersion(this.fs, repository, snapshot, { generator: meta.generator, language, importedAt: meta.generatedAt })
-    await saveMetadata(this.fs, repository, this.config.outputDir, meta, language)
+    await publishMetadata(this.fs, repository, this.config.outputDir, meta, language)
     this.invalidateCorpus(repository)
     return { source, path: base, files: staged.size, pages: meta.pages.length, backup }
   }
